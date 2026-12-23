@@ -304,6 +304,32 @@ Check that `.env`, tokens, database files, and build artifacts are not staged. P
 
 ## 7. Public evaluation deployment (not a local URL)
 
+### Verified Render demo
+
+- Live API: https://tomato-live-9tcp.onrender.com
+- Swagger documentation: https://tomato-live-9tcp.onrender.com/docs
+- Health check: https://tomato-live-9tcp.onrender.com/health
+
+Live simulation results (23 December 2026):
+
+| Metric | Test 1 | Test 2 |
+|---|---:|---:|
+| Orders created | 5 | 20 |
+| Riders | 5 | 10 |
+| Orders assigned | 5 | 20 |
+| Orders delivered | 5 | 20 |
+| Double assignments | 0 | 0 |
+| Capacity violations | 0 | 0 |
+| Maximum rider capacity observed | 2 | 2 |
+| P50 assignment time | 2.177 s | 8.799 s |
+| P95 assignment time | 2.379 s | 12.976 s |
+| Total execution time | 8.12 s | 23.95 s |
+
+Both live simulations passed. These are small-scale functional
+tests, not production-scale benchmarks. Render Free may sleep
+during inactivity and does not guarantee continuous availability.
+
+
 The evaluator needs an externally reachable URL, not localhost. The Dockerfile and `deploy/compose.yaml` prepare an HTTPS deployment on a Docker-capable Linux VM. Hosting an API, Celery worker, PostgreSQL and Redis requires those services or equivalent managed instances.
 
 1. Provision accessible VM/hosting and a domain DNS record pointing to the VM.
@@ -421,7 +447,7 @@ This is an AI-assisted implementation. The log records the observed development 
 | 22 December 2026 | ChatGPT | Reviewed the supplied PostgreSQL/Redis/Celery project; generated and refactored substantial backend code, concurrency/timeout handling, payment verification, tracking, support tools, test suites, simulator, CI configuration and deployment documentation. Ran validation against real PostgreSQL, Redis and Celery services. |
 | 22 December 2026 | Applicant, with ChatGPT guidance | Installed and ran the Docker stack on Windows, exercised the order lifecycle and tracking via Swagger/PowerShell, and ran the final version's API tests, live integration tests and 300-order simulator. The final local run reported 14 passing tests, 300 deliveries, zero double assignments and zero capacity violations in 104.32 seconds. |
 | 23 December 2026 | ChatGPT | Rechecked the full brief, source archive, and test output; prepared the separate architectural documentation, test-login instructions, submission requirements and this disclosure. |
-| 23 December 2026 | ChatGPT | Prepared the optional low-cost Render deployment supervisor, configurable PostgreSQL/Redis pools and two process-management regression tests; both process tests passed. Hosted validation remains pending. |
+| 23 December 2026 | ChatGPT | Prepared the optional low-cost Render deployment supervisor, configurable PostgreSQL/Redis pools and two process-management regression tests; both process tests passed. Hosted health, Swagger documentation and 5-order and 20-order simulations were subsequently verified successfully. |
 
 Runtime AI in the project is distinct from development assistance: a local supervised intent classifier routes narrow support questions to authenticated read-only tools; optional OpenAI model function routing is disabled unless an API key is provided. The actual answers use recorded status, location and ETA; no model-generated status is trusted. The external model path was protocol-tested using a mock, not a live provider call. Any further AI-assisted changes, deployment debugging, or tests should be recorded here as they occur.
 
