@@ -1,0 +1,21 @@
+name: Tomato Live backend tests
+on: [push, pull_request]
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure test environment
+        run: cp .env.example .env
+      - name: Start the PostgreSQL, Redis, API and worker stack
+        run: docker compose up -d --build --wait
+      - name: Unit tests
+        run: docker compose exec -T api python -m pytest -q tests/test_api.py
+      - name: Live concurrency and tracking tests
+        run: docker compose exec -T -e RUN_LIVE_TESTS=true api python -m pytest -q tests/test_live_dispatch.py
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: Stop containers and test volumes
+        if: always()
+        run: docker compose down -v

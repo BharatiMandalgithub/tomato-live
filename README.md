@@ -1,0 +1,382 @@
+# Tomato Live — PostgreSQL / Redis / Celery backend (submission revision 2.1)
+
+Order dispatch and live tracking API for a city-scale food-delivery system. This revision preserves the tested endpoints and payment flow of the original project, corrects dispatch races and stranded orders, adds actual live concurrency tests, and provides a complete 200-order simulator (300-order evaluation mode).
+
+**Swagger:** `/docs` · **Health:** `/health` · **OpenAPI:** `/openapi.json`
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the component diagram, data model, concurrency design, and trade-offs. See [TEST_RESULTS.md](TEST_RESULTS.md) for both validation environments.
+
+## 1. Run on Windows (Docker Desktop)
+
+If upgrading an older copy, keep its folder and database. In the old project's terminal run `docker compose down` **without `-v`** to stop its containers without deleting its volume. Extract this ZIP into the new `tomato-live-submission` folder. Open that folder in VS Code.
+
+```powershell
+Copy-Item .env.example .env
+$secret = python -c "import secrets; print(secrets.token_hex(32))"
+(Get-Content .env) -replace '^JWT_SECRET=.*$', "JWT_SECRET=$secret" | Set-Content -Encoding ascii .env
+docker compose up -d --build
+docker compose ps
+```
+
+The new folder creates a separate Compose project and test database. Do not reuse old demo tokens; `JWT_SECRET` was rotated. Docker automatically starts PostgreSQL, Redis, the API, and a Celery worker with an embedded Beat scheduler. Wait for the health check:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/health
+```
+
+Open **http://localhost:8000/docs**. It should show version 2.1.0. If startup fails:
+
+```powershell
+docker compose logs api worker --tail 100
+```
+
+Linux/macOS equivalent:
+
+```bash
+cp .env.example .env
+# Replace JWT_SECRET in .env with a random secret.
+python -c 'import secrets; print(secrets.token_hex(32))'
+docker compose up -d --build
+```
+
+No local Python virtual environment is needed for Docker operation. For non-Docker development, install `requirements.txt`, run PostgreSQL and Redis, set DATABASE_URL and REDIS_URL to their reachable addresses, then use separate terminals:
+
+```bash
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+celery -A app.tasks.celery worker --beat --schedule=/tmp/tomato-beat --loglevel=INFO --concurrency=4 -Q tomato.dispatch
+```
+
+Use a Linux worker host (the provided Docker image is Linux); one Beat scheduler is required. Multiple workers can share the same SQL queue and Redis broker, but only one should run Beat.
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+    C[Customer] --> API[FastAPI / JWT]
+    Rest[Restaurant] --> API
+    R[Rider] --> API
+    P[Signed mock payment] --> API
+    API --> DB[(PostgreSQL)]
+    DB --> Q[Durable dispatch_jobs queue]
+    B[Celery Beat] --> Redis[(Redis broker + GEO)]
+    Redis --> W[Celery dispatch worker]
+    W --> Q
+    W --> Redis
+    W --> DB
+    API --> SSE[SSE tracking gateway]
+    SSE --> C
+    API --> S[Support intent agent]
+    S -->|Fetch order and classify delay| DB
+```
+
+- PostgreSQL is authoritative for orders, payment events, pending offers, actor credentials, latest pings and dispatch due times.
+- Redis GEO accelerates spatial queries; SQL checks address location freshness and supplements the cache if it is missing data. A computed bounding box plus exact haversine ranking gives a sensible nearest-rider search within the configured 5 km radius.
+- Redis is also the Celery broker. The worker processes a SQL due-time queue, with a periodic Beat wakeup every 0.5 seconds. Queue insertion commits atomically with READY, so a temporarily unavailable broker does not lose an order.
+- SSE sends a snapshot and changed order/location/ETA payloads every 0.5 seconds, without holding a database connection for the lifetime of the stream. Reconnect receives a fresh snapshot; historical event replay is not implemented in this version.
+- Support uses registered read-only order and delay tools. An optional OpenAI Responses API model selects an allowlisted tool; a small offline trained intent classifier works without a key. Only database-derived facts are used in answer text.
+
+## 3. Exact evaluation endpoints
+
+All protected calls use `Authorization: Bearer <JWT>`. The hook and signed mock provider webhook intentionally do not use JWT.
+
+| Method | Endpoint | Access |
+|---|---|---|
+| POST | `/api/eval/actors` | EVAL_ENABLED=true only |
+| POST | `/api/orders` | Customer; Idempotency-Key header |
+| POST | `/api/orders/{id}/status` | Authorized owner/assigned rider/admin |
+| POST | `/api/riders/{id}/location` | Matching rider |
+| GET | `/api/riders/{id}/offers` | Matching rider |
+| POST | `/api/riders/{id}/offers/{offerId}/accept` | Matching rider |
+| GET | `/api/orders/{id}` | Order participant or admin |
+| GET | `/api/orders/{id}/track` | Order participant or admin (SSE) |
+| POST | `/api/payments/webhook` | Valid signed webhook |
+| POST | `/api/support/ask` | Order participant or admin |
+| GET | `/api/admin/delays` | Admin only; optional order_id and limit |
+
+Swagger uses descriptive path parameter names `order_id`, `rider_id` and `offer_id`, and the actual URL paths match the evaluator contract.
+
+### Actor hook
+
+```json
+{
+  "riders": 100,
+  "restaurants": 10,
+  "customers": 100,
+  "near": {"lat": 18.5204,"lng": 73.8567},
+  "rider_capacity": 2
+}
+```
+
+Returns `{"riders":[{"id":"uuid","token":"jwt","capacity":2}],"restaurants":[{"id":"uuid","token":"jwt"}],"customers":[{"id":"uuid","token":"jwt"}]}` (example shortened). Seeded riders start with fresh location data. Restaurant/customer locations are stored as defaults. Offset riders with pings for nearest-rider tests.
+
+### Test logins and demo access
+
+The evaluation deployment intentionally enables `EVAL_ENABLED=true`. There are no shared passwords or pre-generated JWTs in source control. Obtain a fresh customer, restaurant and rider test login from the required evaluation hook. The exact IDs and JWTs are returned at runtime, so this works with any deployed test instance.
+
+In Windows PowerShell, replace the base URL with the live API URL when testing remotely:
+
+```powershell
+$api = "http://localhost:8000"
+$actors = Invoke-RestMethod -Method Post -Uri "$api/api/eval/actors" -ContentType "application/json" -Body (@{
+    riders = 1; restaurants = 1; customers = 1
+    near = @{lat = 18.5204; lng = 73.8567}
+    rider_capacity = 2
+} | ConvertTo-Json -Depth 5)
+
+$customer = $actors.customers[0]
+$restaurant = $actors.restaurants[0]
+$rider = $actors.riders[0]
+$customerHeaders = @{Authorization = "Bearer $($customer.token)"}
+$restaurantHeaders = @{Authorization = "Bearer $($restaurant.token)"}
+$riderHeaders = @{Authorization = "Bearer $($rider.token)"}
+```
+
+| Test identity | How to obtain it | Main use |
+|---|---|---|
+| Customer | `$actors.customers[0]` | Place orders, read and track owned orders, ask support |
+| Restaurant | `$actors.restaurants[0]` | Accept paid orders and mark food READY |
+| Rider | `$actors.riders[0]` | Send location, inspect/accept offers and update pickup/delivery |
+| Admin | Operator-only provisioning below | Inspect order and delay evidence |
+
+In Swagger at `/docs`, choose **Authorize** and paste only the appropriate JWT token value (not the literal word Bearer). Switch tokens as the customer, restaurant and rider act. The Idempotency-Key header is a separate required field on order creation. Use the signed webhook helper in `scripts/client.py` or the simulator for payment. Never publish real JWTs or admin access tokens in a repository or screenshots.
+
+To provision actors outside the unauthenticated evaluation hook, use the operator CLI against the same deployment environment:
+
+```bash
+docker compose exec api python -m app.admin --role admin
+docker compose exec api python -m app.admin --role rider --lat 18.52 --lng 73.85 --capacity 2
+```
+
+### Order creation
+
+`POST /api/orders` using customer JWT and `Idempotency-Key: order-001`.
+
+```json
+{
+  "restaurant_id": "<restaurant id>",
+  "total": 250,
+  "pickup_lat": 18.5204,
+  "pickup_lng": 73.8567,
+  "dropoff_lat": 18.531,
+  "dropoff_lng": 73.861
+}
+```
+
+Nested `pickup` and `dropoff` coordinates with `lat` and `lng` also work, as do `pickup_location` and `delivery_location`. Coordinates may be omitted for actors who have defaults. A total may be supplied or calculated from priced items. Amounts are validated to two decimal places; comparisons use cents.
+
+Returns 201 with `id`, `status`, `total` and `rider_id`. The order starts in PLACED exactly as in the brief, with a separate payment_status of PENDING. A signed successful payment changes payment_status to PAID without advancing the order state. Only then can the restaurant accept it. Legacy PAYMENT_PENDING records are supported for migration, but new orders never use that state. An identical retried idempotency key is 201 with the same ID and an Idempotent-Replay header; conflicting content is 409. Keys are scoped to customer.
+
+### Payment webhook
+
+`POST /api/payments/webhook`, raw bytes:
+
+```json
+{"id":"evt-001","type":"payment.succeeded","data":{"order_id":"<order id>","amount":250}}
+```
+
+Header: `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`.
+
+**Evaluation secret:** `whsec_aiopen_r2_test`.
+
+The raw bytes, timestamp, exact amount and payment/order state are checked. The timestamp must be within 300 seconds of server time. For a repeated event with the same order/amount, the endpoint returns `duplicate:true, processed:false` without another mutation. Conflicting event IDs, a second payment, forged/stale signatures and wrong amounts fail. Success records payment_status=PAID; restaurant acceptance is separate. A repeated valid event is acknowledged without processing it again; stale/forged signatures are rejected.
+
+The helper in `scripts/client.py` signs exactly the bytes it sends.
+
+### State machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> PLACED: payment pending
+    PLACED --> ACCEPTED: restaurant after signed payment
+    ACCEPTED --> READY: restaurant
+    READY --> PICKED_UP: assigned rider
+    PICKED_UP --> DELIVERED: assigned rider
+    PLACED --> CANCELLED
+    ACCEPTED --> CANCELLED
+    READY --> CANCELLED: restaurant or admin
+```
+
+Customers can cancel before READY; restaurants/admins can cancel before pickup. Only legal transitions are allowed; holding an order lock makes repeated authorized transitions idempotent. Delivery/cancellation releases capacity in the same transaction. Real refunds are outside this mock provider.
+
+### Rider location, offers, accept
+
+`POST /api/riders/{id}/location` (rider token):
+
+```json
+{"lat":18.52,"lng":73.85}
+```
+
+Send every 5 seconds. Online status is determined from the server's last-seen time; a rider silent for 60 seconds is ineligible. The SQL UPSERT and Redis GEO cache store only the latest position.
+
+`GET /api/riders/{id}/offers` returns exactly `{"offers":[{"offer_id":"uuid","order_id":"uuid"}]}`.
+
+`POST /api/riders/{id}/offers/{offerId}/accept` (no body) validates the owner, expiry, current order state, rider freshness, and capacity. A retry of a successful accept is safe. Expired/rejected offers return 409. The rider assignment does not advance the order past READY.
+
+### Tracking SSE
+
+```bash
+curl -N -H "Authorization: Bearer CUSTOMER_JWT" http://localhost:8000/api/orders/ORDER_ID/track
+```
+
+Windows PowerShell uses `curl.exe`. The event name is `tracking`. The payload includes `status`, `rider_id`, `lat`, `lng`, `rider_location`, `rider_online`, `eta_minutes`, and `eta_seconds`. The gateway sends the initial snapshot followed by changes; heartbeat comments keep connections alive. The ETA calculation uses haversine distance, an assumed speed around 21 km/h and pickup handling time, not traffic-aware routing. When rider is offline or not yet assigned, ETA is null; delivered ETA is zero. Delivered/cancelled orders no longer expose rider coordinates and the SSE connection closes after sending the terminal snapshot.
+
+### Support / operations
+
+```json
+{"order_id":"<order id>","question":"Why is my order late?"}
+```
+
+Also supports "Where is my order?". The system calls `fetch_order` and `classify_delay`, returning `answer`, actual `status`, `rider_location`, `eta_minutes`, `delay_reason`, `delay` flags and `tool_calls`. Delay reports are stored with evidence for operations. The demo promise is 30 minutes from creation. Actual lateness and projected lateness are distinguished; category is a likely operational explanation, not a confirmed root cause. Admin actor can inspect any order. Admins can query `GET /api/admin/delays?order_id=ORDER_ID&limit=100` to inspect stored reasons and evidence for operations. The agent works without a hosted model by using a small supervised Naive Bayes intent classifier trained on 32 example questions; it selects the relevant read-only tool. The two exact supported question types also have explicit safeguards. This offline model is intentionally narrow, not a general-purpose LLM. A customer may omit order_id to query their most recently created order; other roles must specify it.
+
+**Optional model-driven support (M7):** set OPENAI_API_KEY privately in the runtime environment and SUPPORT_MODEL to a Responses API model that supports function calling (default gpt-4.1-mini). The model receives the user question, selects either fetch_order or classify_delay via a strict function-call schema and never supplies the order ID, status, ETA, or prose rendered to the user. The app binds tools to the authenticated order, refreshes data after routing, and assembles factual answers itself. Do not put a personal API key in Git or screenshots; model calls are opt-in, may incur API charges, and send the question text to the provider. No database data or credentials are appended. Without a key or if the model provider fails, the offline intent model keeps both support questions functional. The response includes support_mode, selected_tool and model_selected_tool for visibility. Model protocol tests mock the provider; an actual provider call requires your own API key.
+
+### Errors and limits
+
+Consistent response envelope:
+
+```json
+{"error":{"code":409,"message":"Offer expired or already resolved"}}
+```
+
+JWT, ownership checks, Pydantic input validation, consistent 401/403/404/409/422 errors, and Redis per-actor fixed-window rate limits (429). Rate limits are shared across processes and fail open if Redis is unavailable. Configure RATE_LIMIT_PER_MINUTE and SUPPORT_RATE_LIMIT_PER_MINUTE; 0 disables a limit.
+
+## 4. Walkthrough questions
+
+**How do you prevent double assignment?** The worker and acceptance handler take the PostgreSQL order lock first. Unique partial indexes allow only one pending and one accepted offer per order. A candidate rider row is also locked before counting active orders and valid pending offers. Acceptance converts a reservation into an active assignment under the same locks; expiry/state/capacity are rechecked. The order update, offer status and job deletion commit together. Competing workers cannot observe and commit the same unreserved capacity.
+
+**What happens when a rider accepts after the timeout?** Acceptance compares server time against expires_at after obtaining locks. It returns 409, independently of whether the periodic worker has run. The due-time job expires the old offer and attempts the next rider. That offer has its own 30-second deadline; if nobody is available, the queue persists and retries. Recently expired/rejected riders are temporarily skipped, permitting the next nearest eligible rider.
+
+**How do location writes scale?** One indexed PostgreSQL UPSERT and Redis GEO pipeline update per ping (latest location only). The nearest lookup first narrows the search spatially, checks last-seen and capacity, and then ranks exact distances. With 100 riders sending every 5 seconds, about 20 location updates per second are expected. SSE streams short SQL snapshot reads without holding open database transactions.
+
+**What happens after a crash?** READY and queue insertion share one SQL transaction. The periodic worker reclaims due jobs after restart; future offer deadlines and unassigned jobs remain persisted. SQL uniqueness and row locks enforce concurrency. The worker's Redis notification is not the source of truth.
+
+## 5. Tests
+
+Run the 8 lightweight tests (the SQLite file they create is isolated from the running PostgreSQL database):
+
+```powershell
+docker compose exec api python -m pytest -q tests/test_api.py
+```
+
+Run the full **live PostgreSQL / Redis / Celery** suite (allow approximately two minutes for actual 30- and 60-second timing tests):
+
+```powershell
+docker compose exec -e RUN_LIVE_TESTS=true api python -m pytest -v tests/test_live_dispatch.py
+```
+
+Live tests check:
+1. Parallel READY dispatch and simultaneous acceptance retries (one reservation per capacity slot, and queued order assigned after capacity is freed).
+2. Nearest rider, expiry, rejection of a late accept concurrent with next-rider acceptance.
+3. Parallel signed payment retries, forged/stale signatures, duplicate payments.
+4. Real network SSE status/location/ETA events and grounded support.
+5. Offline nearest rider excluded after 60 seconds without a ping.
+6. Concurrent idempotent creation and live Redis support rate limiting.
+
+The PostgreSQL concurrency tests must run against a live Docker stack or another PostgreSQL deployment, not SQLite. The SQLite unit tests intentionally only cover API validation and order/payment behavior.
+
+### Full simulator (G2)
+
+Default: 200 orders and 100 moving riders. The simulator creates real API orders, signs payments, makes food READY, pings locations every 5 seconds, polls/accepts offers and delivers orders. It asserts observed capacity and unique assignments and independently checks final records through the real API.
+
+```powershell
+docker compose exec api python -m scripts.simulate
+docker compose exec api python -m scripts.simulate --orders 300 --riders 100 --race --timeout 120
+```
+
+The simulator is for evaluation test deployments. It creates synthetic actors and orders. Use a fresh or isolated stack when benchmarking. A remote server can be tested by using `--url https://YOUR_API_HOST` and `--secret whsec_aiopen_r2_test`.
+
+## 6. GitHub submission
+
+Create a **new public repository** in your GitHub account after the brief unlocks. Do not initialize it with a README. From the final project directory:
+
+```bash
+git init
+git add .
+git status
+git check-ignore .env
+git commit -m "Complete Tomato Live order dispatch and live tracking backend"
+git branch -M main
+git remote add origin https://github.com/YOUR_USERNAME/tomato-live.git
+git push -u origin main
+```
+
+Check that `.env`, tokens, database files, and build artifacts are not staged. Publish `.env.example` only. The literal assignment-only webhook secret in that example is deliberately public; it is not a real payment-provider credential. Review staged content and the commit history before pushing. If a genuine secret was ever committed, rotate it and remove it from history before publication. The submission calls for genuine commits across the five days; commit real work as it is completed, not backdated or empty commits. If Git asks for identity, configure your own name and email rather than using another person's credentials. CI runs both the unit tests and live dispatch tests on pushes/PRs.
+
+## 7. Public evaluation deployment (not a local URL)
+
+The evaluator needs an externally reachable URL, not localhost. The Dockerfile and `deploy/compose.yaml` prepare an HTTPS deployment on a Docker-capable Linux VM. Hosting an API, Celery worker, PostgreSQL and Redis requires those services or equivalent managed instances.
+
+1. Provision accessible VM/hosting and a domain DNS record pointing to the VM.
+2. Install Docker and Compose, allow inbound web ports 80 and 443, clone your public repository.
+3. Create a private `.env` from .env.example; generate independent long random credentials. For the deploy-specific stack add PUBLIC_DOMAIN and POSTGRES_PASSWORD and put the same password into DATABASE_URL. Use a hex PostgreSQL password to avoid URI encoding problems.
+4. Set:
+
+| Variable | Evaluation setting |
+|---|---|
+| DATABASE_URL | postgresql+psycopg://tomato:YOUR_RANDOM_DB_PASSWORD@db:5432/tomato |
+| POSTGRES_PASSWORD | same random DB password |
+| REDIS_URL | redis://redis:6379/0 |
+| JWT_SECRET | securely generated stable random secret |
+| EVAL_ENABLED | true |
+| WEBHOOK_SECRET | whsec_aiopen_r2_test |
+| PUBLIC_DOMAIN | your real DNS hostname |
+| OFFER_TIMEOUT_SECONDS | 30 |
+| LOCATION_OFFLINE_SECONDS | 60 |
+| DISPATCH_RADIUS_KM | 5 |
+
+```bash
+docker compose --env-file .env -f deploy/compose.yaml up -d --build
+docker compose --env-file .env -f deploy/compose.yaml ps
+```
+
+Caddy terminates HTTPS and proxies SSE without buffering; its certificates require a properly configured hostname and reachable ports. The DB and Redis are private to the Compose network and not published publicly. Check `https://YOUR_DOMAIN/health` and `https://YOUR_DOMAIN/docs`, then run the simulator against the live URL from your local computer. Submit the public repository URL and deployed API URL. The assignment says links lock on submission, so test the live URL from an incognito window first. Use an always-on host independent of the development laptop and keep API, worker, database, Redis, and DNS/TLS available until 31 January 2027. Do not rely on a temporary laptop tunnel, a service that sleeps during evaluation, or an unverified free trial. Confirm hosting expiry and resource availability before submission.
+
+The deploy template assumes VM access and working DNS. Do not expose this mock evaluation system to real customers: the evaluation hook issues test credentials and the payment secret is deliberately public per assignment. Disable the hook, rotate secrets, integrate a real provider and real refunds before genuine use.
+
+## 8. Requirements matrix
+
+See EVALUATION_CHECKLIST.md for a line-by-line audit of the exact original brief.
+
+| Requirement | Implementation |
+|---|---|
+| M1 | JWT, role/ownership checks, admin operator CLI, validation, uniform error response |
+| M2 | Prepayment/paid state gate, legal transitions, conflicting-key rejection and unique idempotency keys |
+| M3 | SQL UPSERT, Redis GEO and 60-second last-seen filter |
+| M4 | Durable queue + Celery, two partial unique indexes, transactional reservations and expiry/retry |
+| M5 | Authenticated SSE, changing location/status/ETA, offline handling |
+| M6 | Raw HMAC, timestamp window, amount check and idempotent payment events |
+| M7 | Read-only tool-grounded order agent, offline ML intent classification, optional LLM function routing, and admin delay reports |
+| G1 | Live HTTP integration tests against PostgreSQL and Celery |
+| G2 | 200-order/100-rider simulator, configurable 300-order evaluation run |
+| Bonus | Redis-backed per-actor rate limits; up to rider capacity (not route-optimized batching) |
+
+### Scope and limitations
+
+A single city demo: PostgreSQL-backed coordination and SQL snapshot streaming are straightforward and observable. For production, add schema migrations (the development app uses create_all and index creation), durable event history / reconnect replay, metrics and alerting, road-network routing, secure real payment/refund processing, a hashed request representation if adding non-price order metadata, and stronger secret management. No surge algorithm or optimized multi-order route planner is claimed. The PostgreSQL validation results are in TEST_RESULTS.md and load-results.json. The Docker/HTTPS VM template still needs to be exercised on the actual hosting account.
+
+
+## 9. AI usage log
+
+This is an AI-assisted implementation. The log records the observed development and validation work honestly; it is not a claim that all source code was authored without AI. The applicant should review the code and be able to explain the design, tests and trade-offs before certifying the submission.
+
+| Date (IST) | Tool | Assistance and verification |
+|---|---|---|
+| 21 December 2026 | ChatGPT | Discussed the brief, initial FastAPI backend approach and assistance with local setup. |
+| 22 December 2026 | ChatGPT | Reviewed the supplied PostgreSQL/Redis/Celery project; generated and refactored substantial backend code, concurrency/timeout handling, payment verification, tracking, support tools, test suites, simulator, CI configuration and deployment documentation. Ran validation against real PostgreSQL, Redis and Celery services. |
+| 22 December 2026 | Applicant, with ChatGPT guidance | Installed and ran the Docker stack on Windows, exercised the order lifecycle and tracking via Swagger/PowerShell, and ran the final version's API tests, live integration tests and 300-order simulator. The final local run reported 14 passing tests, 300 deliveries, zero double assignments and zero capacity violations in 104.32 seconds. |
+| 23 December 2026 | ChatGPT | Rechecked the full brief, source archive, and test output; prepared the separate architectural documentation, test-login instructions, submission requirements and this disclosure. |
+
+Runtime AI in the project is distinct from development assistance: a local supervised intent classifier routes narrow support questions to authenticated read-only tools; optional OpenAI model function routing is disabled unless an API key is provided. The actual answers use recorded status, location and ETA; no model-generated status is trusted. The external model path was protocol-tested using a mock, not a live provider call. Any further AI-assisted changes, deployment debugging, or tests should be recorded here as they occur.
+
+## 10. Final submission checks
+
+- [ ] Create the public GitHub repository after 21 December 2026, 12:00 AM IST; preserve truthful, real work history across the submission days.
+- [ ] Confirm README.md, ARCHITECTURE.md, .env.example, tests and simulator appear in the repository.
+- [ ] Review staged files and commit history for private secrets. The public mock webhook secret is intentionally specified by the evaluator.
+- [ ] Deploy the test API with EVAL_ENABLED=true and the required mock secret.
+- [ ] Open the public live URL in an incognito browser and check /health and /docs, then rerun remote tests/simulator before submission.
+- [ ] Arrange hosting to remain online through 31 January 2027.
+- [ ] Confirm the organizer permits the disclosed AI assistance, and only make the authorship/understanding declaration if it is accurate.
+- [ ] Submit the public repository link, verified live link, and honest three-line description by 27 December 2026, 11:59 PM IST.
+
+The official evaluator and public hosting remain unverified. Links are locked after submission.
