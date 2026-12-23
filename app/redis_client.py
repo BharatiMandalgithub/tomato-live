@@ -9,8 +9,14 @@ _client = None
 def get_redis():
     global _client
     if _client is None:
-        _client = redis.Redis.from_url(settings.redis_url, decode_responses=True,
-                                       socket_timeout=0.5, socket_connect_timeout=0.3)
+        options = dict(decode_responses=True, socket_timeout=0.5, socket_connect_timeout=0.3)
+        if settings.redis_max_connections is None:
+            _client = redis.Redis.from_url(settings.redis_url, **options)
+        else:
+            pool = redis.BlockingConnectionPool.from_url(
+                settings.redis_url, max_connections=settings.redis_max_connections,
+                timeout=1, **options)
+            _client = redis.Redis(connection_pool=pool)
     return _client
 
 

@@ -10,6 +10,7 @@ celery.conf.update(
     task_default_queue=settings.dispatch_queue_name,
     task_routes={"app.tasks.*": {"queue": settings.dispatch_queue_name}},
     worker_prefetch_multiplier=1,
+    broker_pool_limit=settings.celery_broker_pool_limit,
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     task_ignore_result=True,

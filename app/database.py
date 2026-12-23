@@ -6,7 +6,8 @@ is_sqlite = settings.database_url.startswith("sqlite")
 engine = create_engine(
     settings.database_url, pool_pre_ping=True,
     **({"connect_args": {"check_same_thread": False, "timeout": 15}} if is_sqlite
-       else {"pool_size": 20, "max_overflow": 20, "pool_recycle": 1800}),
+       else {"pool_size": settings.db_pool_size, "max_overflow": settings.db_max_overflow,
+             "pool_recycle": 1800}),
 )
 if is_sqlite:
     @event.listens_for(engine, "connect")

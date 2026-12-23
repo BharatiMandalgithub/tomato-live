@@ -333,6 +333,62 @@ Caddy terminates HTTPS and proxies SSE without buffering; its certificates requi
 
 The deploy template assumes VM access and working DNS. Do not expose this mock evaluation system to real customers: the evaluation hook issues test credentials and the payment secret is deliberately public per assignment. Disable the hook, rotate secrets, integrate a real provider and real refunds before genuine use.
 
+### Alternative: free-tier Render demo
+
+For a zero-budget evaluation demo, a Render Free Docker web service can run the API,
+an independent Celery solo worker and a separate Celery Beat scheduler under
+`python -m scripts.render_start`. Dispatch is still queue-driven, outside HTTP
+requests. PostgreSQL remains external, and the Redis broker and location index
+remain external. The local Docker Compose configuration is unchanged.
+
+1. Provision free Supabase PostgreSQL and a Render Free Key Value instance in
+   Singapore. Keep the Redis instance private and set its eviction policy to
+   `noeviction`. Use Supabase's shared **Session pooler** URI (port 5432, IPv4
+   compatible), with the database password URL-encoded if necessary.
+2. Create a Render **Web Service** from this repository, branch `main`, Docker
+   runtime, region Singapore, Free compute. Use the root Dockerfile. Under
+   advanced settings set Docker Command to `python -m scripts.render_start`
+   and Health Check Path to `/health`.
+3. Set the following environment variables privately in the Render dashboard:
+
+| Variable | Value |
+|---|---|
+| DATABASE_URL | `postgresql+psycopg://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require&connect_timeout=10` (use the actual Supabase session connection URI) |
+| REDIS_URL | Render Key Value internal Redis URL |
+| JWT_SECRET | private, persistent random secret |
+| EVAL_ENABLED | true |
+| WEBHOOK_SECRET | whsec_aiopen_r2_test |
+| DB_POOL_SIZE | 6 |
+| DB_MAX_OVERFLOW | 2 |
+| REDIS_MAX_CONNECTIONS | 12 |
+| CELERY_BROKER_POOL_LIMIT | 3 |
+
+   Render provides PORT automatically. Keep the default 30-second offer timeout and
+   60-second offline threshold. No external AI API key is required; the offline
+   grounded support tool remains active. Never commit real secrets.
+
+4. Deploy, check logs for all three processes, and open the public service /health
+   and /docs endpoints in incognito. /health checks PostgreSQL, not dispatch
+   readiness: exercise the full paid order lifecycle and remote simulator before
+   submission. See section 5. The startup supervisor exits if a child process
+   unexpectedly exits so the host can restart the service.
+
+This is a constrained demo topology, not an always-on deployment. Render Free
+web services sleep after 15 minutes without inbound traffic (the API, worker and
+scheduler all stop), Redis Free has no persistence, and Supabase can pause inactive
+Free databases. Cold starts, resource limits, provider downtime and the 750-hour
+workspace monthly allowance may affect evaluation. No guarantee is made of
+continuous availability through Jan 31 or of reproducing local load results on
+this small host. Use an always-on hosting option if strict uninterrupted
+availability is required, or confirm these limitations are acceptable to the
+organizer before locking the submission URL. See official
+[Render Free limits](https://render.com/docs/free),
+[Supabase database connectivity](https://supabase.com/docs/guides/database/connecting-to-postgres)
+and [Supabase free project pausing](https://supabase.com/docs/guides/platform/free-project-pausing).
+
+The new supervisor's two process tests and syntax checks passed in isolation.
+The combined hosted API/worker and remote load test remain unverified.
+
 ## 8. Requirements matrix
 
 See EVALUATION_CHECKLIST.md for a line-by-line audit of the exact original brief.
@@ -365,6 +421,7 @@ This is an AI-assisted implementation. The log records the observed development 
 | 22 December 2026 | ChatGPT | Reviewed the supplied PostgreSQL/Redis/Celery project; generated and refactored substantial backend code, concurrency/timeout handling, payment verification, tracking, support tools, test suites, simulator, CI configuration and deployment documentation. Ran validation against real PostgreSQL, Redis and Celery services. |
 | 22 December 2026 | Applicant, with ChatGPT guidance | Installed and ran the Docker stack on Windows, exercised the order lifecycle and tracking via Swagger/PowerShell, and ran the final version's API tests, live integration tests and 300-order simulator. The final local run reported 14 passing tests, 300 deliveries, zero double assignments and zero capacity violations in 104.32 seconds. |
 | 23 December 2026 | ChatGPT | Rechecked the full brief, source archive, and test output; prepared the separate architectural documentation, test-login instructions, submission requirements and this disclosure. |
+| 23 December 2026 | ChatGPT | Prepared the optional low-cost Render deployment supervisor, configurable PostgreSQL/Redis pools and two process-management regression tests; both process tests passed. Hosted validation remains pending. |
 
 Runtime AI in the project is distinct from development assistance: a local supervised intent classifier routes narrow support questions to authenticated read-only tools; optional OpenAI model function routing is disabled unless an API key is provided. The actual answers use recorded status, location and ETA; no model-generated status is trusted. The external model path was protocol-tested using a mock, not a live provider call. Any further AI-assisted changes, deployment debugging, or tests should be recorded here as they occur.
 

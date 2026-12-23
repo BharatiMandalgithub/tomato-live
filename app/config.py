@@ -4,6 +4,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    db_pool_size: int = Field(default=20, gt=0)
+    db_max_overflow: int = Field(default=20, ge=0)
+    redis_max_connections: int | None = Field(default=None, gt=0)
+    celery_broker_pool_limit: int = Field(default=10, gt=0)
     database_url: str = "sqlite:///./tomato.db"
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: str = "local-development-only-change-this-long-secret"
