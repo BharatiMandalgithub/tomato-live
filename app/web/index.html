@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#191c1a">
+  <title>Tomato Live | Dispatch dashboard</title>
+  <link rel="stylesheet" href="/ui-assets/style.css">
+  <script src="/ui-assets/dashboard.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="Tomato Live home"><span class="brand-mark" aria-hidden="true"></span><span>tomato<span class="brand-live">live</span><small>DISPATCH CONSOLE</small></span></a>
+    <nav aria-label="Main navigation">
+      <a class="nav-item current" href="#overview"><span aria-hidden="true">▦</span> Overview</a>
+      <a class="nav-item" href="#workflow"><span aria-hidden="true">↗</span> Order workflow</a>
+      <a class="nav-item" href="#tracking"><span aria-hidden="true">◎</span> Live tracking</a>
+      <a class="nav-item" href="#support"><span aria-hidden="true">?</span> Support assistant</a>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="side-label">DEVELOPER TOOLS</div>
+      <a class="nav-item" href="/docs" target="_blank" rel="noopener"><span aria-hidden="true">{ }</span> API documentation <span class="external">↗</span></a>
+      <a class="nav-item" href="/health" target="_blank" rel="noopener"><span aria-hidden="true">+</span> Health endpoint <span class="external">↗</span></a>
+      <div class="side-divider"></div><p>Evaluation workspace<br><span>Synthetic data only</span></p>
+    </div>
+  </aside>
+  <main id="overview">
+    <header class="topbar"><div class="breadcrumb">Tomato Live <span>/</span> Dashboard</div><div class="connection" id="health-badge" role="status"><i></i> Checking API…</div></header>
+    <div class="page">
+      <section class="intro">
+        <div><div class="eyebrow">ORDER DISPATCH &amp; TRACKING</div><h1>Delivery operations<span>.</span></h1><p>Follow an order from placement to delivery, using the live backend.</p></div>
+        <span class="demo-tag">Evaluation demo</span>
+      </section>
+      <div class="notice"><span class="notice-icon" aria-hidden="true">i</span><p><strong>Demo workspace.</strong> Create synthetic actors and simulate a payment. No real food orders, charges or personal information are involved.</p></div>
+      <section class="stats" aria-label="Current order summary">
+        <article class="stat"><div class="stat-label">Order status <span class="stat-icon">▤</span></div><strong id="stat-status">Not started</strong><small id="stat-id">No current order</small></article>
+        <article class="stat"><div class="stat-label">Payment <span class="stat-icon">₹</span></div><strong id="stat-payment">—</strong><small id="stat-total">Order total</small></article>
+        <article class="stat"><div class="stat-label">Rider assignment <span class="stat-icon">↗</span></div><strong id="stat-rider">—</strong><small id="stat-online">No rider assigned</small></article>
+        <article class="stat"><div class="stat-label">Estimated arrival <span class="stat-icon">◷</span></div><strong id="stat-eta">—</strong><small>Backend estimate</small></article>
+      </section>
+      <div class="content-grid">
+        <section class="panel workflow" id="workflow"><div class="panel-heading"><div><h2>Order workflow</h2><p>Work through the customer, restaurant and rider roles.</p></div><button id="reset" type="button" class="button quiet" disabled>Reset demo</button></div>
+          <div class="workflow-step"><span class="step-number" id="step-1">1</span><div class="step-content"><div class="step-title"><h3>Prepare demo actors</h3><span class="role">Setup</span></div><p>Create a customer, a restaurant and a rider near the pickup location.</p><button class="button primary" id="setup" type="button">Create demo actors <span aria-hidden="true">→</span></button><div class="actor-summary" id="actors" hidden></div></div></div>
+          <div class="workflow-step"><span class="step-number" id="step-2">2</span><div class="step-content"><div class="step-title"><h3>Place an order</h3><span class="role">Customer</span></div><form id="order-form"><div class="form-grid"><label>Order total (₹)<input id="total" type="number" min="1" max="10000000" step="0.01" value="249" required></label><label>Idempotency key<input id="key" readonly placeholder="Generated on setup"></label></div><button class="button secondary" id="create" disabled>Create order</button></form><div class="actions"><button class="button secondary" id="pay" type="button" disabled>Simulate payment</button><button class="button quiet" id="replay" type="button" disabled>Retry same order</button><button class="button quiet" id="cancel" type="button" disabled>Cancel order</button></div></div></div>
+          <div class="workflow-step"><span class="step-number" id="step-3">3</span><div class="step-content"><div class="step-title"><h3>Prepare the food</h3><span class="role">Restaurant</span></div><div class="actions"><button class="button secondary" id="accept-food" disabled>Accept order</button><button class="button secondary" id="ready" disabled>Mark ready</button></div><p>Marking ready queues the order for asynchronous dispatch.</p></div></div>
+          <div class="workflow-step last"><span class="step-number" id="step-4">4</span><div class="step-content"><div class="step-title"><h3>Dispatch and deliver</h3><span class="role">Rider</span></div><div class="offer-box"><div><strong id="offer-state">No pending offer</strong><small id="offer-note">Offers appear after the order is ready.</small></div><button class="button secondary" id="accept-offer" disabled>Accept offer</button></div><div class="actions"><button class="button secondary" id="pickup" disabled>Confirm pickup</button><button class="button secondary" id="move" disabled>Simulate movement</button><button class="button primary" id="deliver" disabled>Mark delivered</button></div></div></div>
+        </section>
+        <div class="right-column">
+          <section class="panel tracking" id="tracking"><div class="panel-heading"><div><h2>Live tracking</h2><p>Authenticated server-sent events</p></div><span id="stream-state" class="status-pill">Idle</span></div>
+            <div class="map" id="coordinate-view" role="img" aria-label="Schematic coordinate plot. Start a demo order to see positions."><div class="map-empty" id="map-empty"><span>◎</span><b>No active order</b><small>Order coordinates appear here.</small></div><div id="plot" hidden><div class="plot-line" id="plot-line"></div><div class="map-point pickup-point" id="pickup-point"><span>P</span><b>Pickup</b></div><div class="map-point dropoff-point" id="dropoff-point"><span>D</span><b>Drop-off</b></div><div class="map-point rider-point" id="rider-point" hidden><span>R</span><b>Rider</b></div></div><div class="map-caption">Coordinate view · not a road map</div></div>
+            <div class="location-data"><div><small>Pickup</small><strong id="pickup-coords">—</strong></div><div><small>Drop-off</small><strong id="dropoff-coords">—</strong></div><div><small>Last rider location</small><strong id="rider-coords">—</strong></div><div><small>Updated</small><strong id="location-time">—</strong></div></div>
+            <div class="timeline" id="timeline" aria-label="Order progress"><span>Placed</span><span>Accepted</span><span>Ready</span><span>Assigned</span><span>Picked up</span><span>Delivered</span></div><button class="button quiet full" id="reconnect" disabled>Reconnect tracking</button>
+          </section>
+          <section class="panel support" id="support"><div class="panel-heading"><div><h2>Support assistant</h2><p>Answers based on the actual order state.</p></div><span class="support-icon">✳</span></div><form id="support-form"><label for="question" class="sr-only">Ask about your order</label><div class="question-row"><input id="question" maxlength="1000" value="Where is my order?" required disabled><button class="button primary" id="ask" disabled>Ask</button></div></form><div id="answer" class="answer" aria-live="polite">Create an order to ask about its status or delay.</div></section>
+          <section class="panel activity"><div class="panel-heading"><div><h2>Activity</h2><p>Responses from your current session.</p></div></div><ol id="activity-log" aria-live="polite"><li class="log-empty">No activity yet.</li></ol></section>
+        </div>
+      </div>
+      <p class="footer">Tomato Live · Evaluation dashboard <a href="/docs">Explore the API ↗</a></p>
+    </div>
+  </main>
+  <div id="feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

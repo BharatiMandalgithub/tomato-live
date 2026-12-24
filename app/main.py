@@ -5,10 +5,12 @@ import json
 import logging
 import time
 from uuid import uuid4
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -35,6 +37,16 @@ app = FastAPI(title="Tomato Live API", version="2.1.0",
               description="Food order dispatch, rider location, payments and live tracking.",
               responses={code: {"model":ErrorResponse} for code in (401,403,404,409,422,429,503)})
 initialize_database()
+
+# The evaluation dashboard is served from the API's own origin. No CORS,
+# database credentials, new API permissions or separate web service needed.
+WEB_DIR = Path(__file__).resolve().parent / "web"
+app.mount("/ui-assets", StaticFiles(directory=WEB_DIR), name="ui-assets")
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.exception_handler(StarletteHTTPException)

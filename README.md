@@ -463,3 +463,15 @@ Runtime AI in the project is distinct from development assistance: a local super
 - [ ] Submit the public repository link, verified live link, and honest three-line description by 27 December 2026, 11:59 PM IST.
 
 The official evaluator and public hosting remain unverified. Links are locked after submission.
+
+## Evaluation dashboard - 24 December 2026
+
+The responsive frontend provides order creation, mock payments,
+restaurant operations, rider assignment, live tracking and support.
+
+Local validation: 12 automated tests passed. The desktop browser
+workflow completed successfully, including delivery, support
+responses and idempotent order retries.
+
+See [FRONTEND.md](FRONTEND.md) for usage, limitations and AI assistance disclosure.
+
