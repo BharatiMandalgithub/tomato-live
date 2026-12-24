@@ -23,6 +23,16 @@ class Settings(BaseSettings):
     dispatch_retry_seconds: float = Field(default=1.0, gt=0)
     rate_limit_per_minute: int = Field(default=2400, ge=0)
     support_rate_limit_per_minute: int = Field(default=30, ge=0)
+    # Optional bonuses are off by default: the mandatory nearest-rider path is unchanged.
+    bonus_batching_enabled: bool = False
+    bonus_batch_max_detour_km: float = Field(default=0.75, gt=0, le=5)
+    bonus_batch_min_saving_km: float = Field(default=0.10, ge=0, le=5)
+    bonus_surge_enabled: bool = False
+    bonus_surge_min_orders: int = Field(default=2, ge=2, le=100)
+    bonus_surge_min_ratio: float = Field(default=1.5, ge=1, le=20)
+    bonus_surge_radius_multiplier: float = Field(default=1.5, ge=1, le=2)
+    bonus_surge_max_radius_km: float = Field(default=8.0, gt=0, le=100)
+    bonus_surge_max_wait_seconds: float = Field(default=30.0, gt=0, le=600)
     # Optional; never required for correct status/ETA or the evaluation hook.
     openai_api_key: str = ""
     support_model: str = "gpt-4.1-mini"

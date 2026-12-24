@@ -475,3 +475,15 @@ responses and idempotent order retries.
 
 See [FRONTEND.md](FRONTEND.md) for usage, limitations and AI assistance disclosure.
 
+
+## Bonus features
+
+- Compatible two-order route batching.
+- Surge-aware rider assignment.
+- Redis-backed rate limiting.
+- Authenticated rider route recommendations.
+
+Local integration and backward compatibility tests passed.
+See [BONUS.md](BONUS.md) for implementation, configuration,
+test results, limitations and AI assistance disclosure.
+

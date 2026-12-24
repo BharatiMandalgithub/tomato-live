@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.actors import add_actor
+from app.bonus_api import router as bonus_router
 from app.config import settings
 from app.database import SessionLocal, get_db, initialize_database
 from app.dispatch import (as_utc, count_assigned, drop_job, is_online, lock_order,
@@ -37,6 +38,7 @@ app = FastAPI(title="Tomato Live API", version="2.1.0",
               description="Food order dispatch, rider location, payments and live tracking.",
               responses={code: {"model":ErrorResponse} for code in (401,403,404,409,422,429,503)})
 initialize_database()
+app.include_router(bonus_router)
 
 # The evaluation dashboard is served from the API's own origin. No CORS,
 # database credentials, new API permissions or separate web service needed.

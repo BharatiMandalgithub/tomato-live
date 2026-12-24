@@ -4,6 +4,7 @@ PostgreSQL is authoritative; Redis GEO is an acceleration index only.
 All dispatch selection occurs in a Celery worker, never an HTTP request.
 """
 import math
+import logging
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from sqlalchemy import and_, func, or_, select
@@ -13,6 +14,10 @@ from app.database import SessionLocal
 from app.models import DispatchJob, Offer, Order, OrderStatus, RiderLocation, Role, User
 from app.redis_client import get_redis, publish_order_event
 import redis
+from app.bonus_dispatch import rank_for_batch, still_compatible
+from app.bonus_policy import surge_decision
+
+logger = logging.getLogger(__name__)
 
 ACTIVE = (OrderStatus.READY, OrderStatus.PICKED_UP)
 
@@ -77,8 +82,25 @@ def is_online(db, rider_id, now):
     return bool(loc and as_utc(loc.updated_at) > now - timedelta(seconds=settings.location_offline_seconds))
 
 
-def candidate_riders(db, order, now):
-    lat, lng, radius = order.pickup_lat, order.pickup_lng, settings.dispatch_radius_km
+def spatial_bbox(lat_col, lng_col, lat, lng, radius):
+    dlat = math.degrees(radius / 6371.0088)
+    lo_lat, hi_lat = max(-90, lat-dlat), min(90, lat+dlat)
+    box = [lat_col >= lo_lat, lat_col <= hi_lat]
+    if lo_lat > -90 and hi_lat < 90:
+        dlng = math.degrees(math.asin(min(1, math.sin(radius/6371.0088)/max(1e-12, math.cos(math.radians(lat))))))
+        lo, hi = lng-dlng, lng+dlng
+        if lo < -180:
+            box.append(or_(lng_col >= lo+360, lng_col <= hi))
+        elif hi > 180:
+            box.append(or_(lng_col >= lo, lng_col <= hi-360))
+        else:
+            box.extend((lng_col >= lo, lng_col <= hi))
+    return and_(*box)
+
+
+def candidate_riders(db, order, now, radius=None, details=False):
+    lat, lng = order.pickup_lat, order.pickup_lng
+    radius = settings.dispatch_radius_km if radius is None else radius
     cutoff = now - timedelta(seconds=settings.location_offline_seconds)
     # GEO supplies close candidates. The indexed SQL bounding box also catches
     # a stale/missing cache entry, so a Redis restart cannot hide the nearest rider.
@@ -87,19 +109,7 @@ def candidate_riders(db, order, now):
                                          radius=radius, unit="km", sort="ASC"))
     except redis.RedisError:
         geo_ids = set()
-    dlat = math.degrees(radius / 6371.0088)
-    lo_lat, hi_lat = max(-90, lat-dlat), min(90, lat+dlat)
-    box = [RiderLocation.lat >= lo_lat, RiderLocation.lat <= hi_lat]
-    if lo_lat > -90 and hi_lat < 90:
-        dlng = math.degrees(math.asin(min(1, math.sin(radius/6371.0088)/max(1e-12, math.cos(math.radians(lat))))))
-        lo, hi = lng-dlng, lng+dlng
-        if lo < -180:
-            box.append(or_(RiderLocation.lng >= lo+360, RiderLocation.lng <= hi))
-        elif hi > 180:
-            box.append(or_(RiderLocation.lng >= lo, RiderLocation.lng <= hi-360))
-        else:
-            box.extend((RiderLocation.lng >= lo, RiderLocation.lng <= hi))
-    spatial = and_(*box)
+    spatial = spatial_bbox(RiderLocation.lat, RiderLocation.lng, lat, lng, radius)
     if geo_ids:
         spatial = or_(spatial, RiderLocation.rider_id.in_(geo_ids))
     # Pre-filter busy riders without taking row locks. The authoritative
@@ -109,7 +119,10 @@ def candidate_riders(db, order, now):
     reserved_count = select(func.count()).select_from(Offer).where(
         Offer.rider_id == User.id, Offer.status == "PENDING",
         Offer.expires_at > now).correlate(User).scalar_subquery()
-    rows = db.execute(select(RiderLocation.rider_id, RiderLocation.lat, RiderLocation.lng)
+    columns = [RiderLocation.rider_id, RiderLocation.lat, RiderLocation.lng]
+    if details:
+        columns.append((User.capacity - assigned_count - reserved_count).label("free_slots"))
+    rows = db.execute(select(*columns)
                       .join(User, User.id == RiderLocation.rider_id)
                       .where(User.role == Role.rider, User.is_active.is_(True),
                              User.capacity > assigned_count + reserved_count, RiderLocation.updated_at > cutoff,
@@ -123,8 +136,56 @@ def candidate_riders(db, order, now):
             continue
         d = distance_km(lat, lng, row.lat, row.lng)
         if d <= radius:
-            ranked.append((d, row.rider_id))
+            ranked.append((d, row.rider_id, row.lat, row.lng, row.free_slots) if details else (d, row.rider_id))
+    if details:
+        return sorted(ranked)
     return [rider_id for _, rider_id in sorted(ranked)]
+
+
+def nearby_backlog(db, order):
+    # Limit the advisory pressure scan; no additional locks or schema changes.
+    lat, lng, radius = order.pickup_lat, order.pickup_lng, settings.dispatch_radius_km
+    rows = db.execute(select(Order.pickup_lat, Order.pickup_lng).where(
+        Order.status == OrderStatus.READY, Order.rider_id.is_(None),
+        spatial_bbox(Order.pickup_lat, Order.pickup_lng, lat, lng, radius)
+    ).limit(2000))
+    return sum(distance_km(lat, lng, p_lat, p_lng) <= radius for p_lat, p_lng in rows)
+
+
+def candidate_passes(db, order, now):
+    """Normal search first. Only expand when the normal pass cannot offer."""
+    if not (settings.bonus_batching_enabled or settings.bonus_surge_enabled):
+        yield candidate_riders(db, order, now)
+        return
+    normal = candidate_riders(db, order, now, details=True)
+
+    def rank(rows):
+        return (rank_for_batch(db, order, rows, now) if settings.bonus_batching_enabled
+                else [row[1] for row in rows])
+
+    initial = rank(normal)
+    yield initial
+    if not settings.bonus_surge_enabled:
+        return
+    decision = surge_decision(
+        nearby_backlog(db, order), sum(row[4] for row in normal),
+        settings.dispatch_radius_km,
+        min_orders=settings.bonus_surge_min_orders,
+        min_ratio=settings.bonus_surge_min_ratio,
+        multiplier=settings.bonus_surge_radius_multiplier,
+        max_radius_km=settings.bonus_surge_max_radius_km,
+        waiting_seconds=max(0.0, (now - as_utc(order.updated_at)).total_seconds()),
+        max_wait_seconds=settings.bonus_surge_max_wait_seconds,
+    )
+    if decision.active and decision.search_radius_km > settings.dispatch_radius_km:
+        expanded = candidate_riders(db, order, now, decision.search_radius_km, details=True)
+        # Exclude previously attempted candidates. Still enforce normal constraints.
+        attempted = set(initial)
+        extra = [row for row in expanded if row[1] not in attempted]
+        if extra:
+            logger.info("Surge search order=%s reason=%s pressure=%.2f radius_km=%.2f",
+                        order.id, decision.reason, decision.pressure_ratio, decision.search_radius_km)
+            yield rank(extra)
 
 
 def create_next_offer(db: Session, order_id: str):
@@ -148,23 +209,26 @@ def create_next_offer(db: Session, order_id: str):
         pending.status = "EXPIRED"
         db.flush()
 
-    for rider_id in candidate_riders(db, order, now):
-        # SKIP LOCKED avoids blocking on a candidate being assigned concurrently.
-        rider = lock_rider(db, rider_id, skip_locked=True)
-        if rider is None or not rider.is_active or not is_online(db, rider_id, now):
-            continue
-        active, load = rider_load(db, rider_id, now)
-        rider.active_load = active  # display counter, authoritative count is queried under lock
-        if load >= rider.capacity:
-            continue
-        offer = Offer(id=str(uuid4()), order_id=order.id, rider_id=rider.id,
-                      status="PENDING", created_at=now,
-                      expires_at=now + timedelta(seconds=settings.offer_timeout_seconds))
-        db.add(offer)
-        queue_order(db, order.id, offer.expires_at)
-        db.commit()
-        publish_order_event(order.id, {"type": "offer_created", "offer_id": offer.id})
-        return offer
+    for rider_ids in candidate_passes(db, order, now):
+        for rider_id in rider_ids:
+            # SKIP LOCKED avoids blocking on a candidate being assigned concurrently.
+            rider = lock_rider(db, rider_id, skip_locked=True)
+            if rider is None or not rider.is_active or not is_online(db, rider_id, now):
+                continue
+            active, load = rider_load(db, rider_id, now)
+            rider.active_load = active  # display counter, authoritative count is queried under lock
+            if load >= rider.capacity:
+                continue
+            if settings.bonus_batching_enabled and not still_compatible(db, order, rider_id, load, now):
+                continue
+            offer = Offer(id=str(uuid4()), order_id=order.id, rider_id=rider.id,
+                          status="PENDING", created_at=now,
+                          expires_at=now + timedelta(seconds=settings.offer_timeout_seconds))
+            db.add(offer)
+            queue_order(db, order.id, offer.expires_at)
+            db.commit()
+            publish_order_event(order.id, {"type": "offer_created", "offer_id": offer.id})
+            return offer
     # No available rider? Keep the durable job, don't drop the order.
     queue_order(db, order.id, now + timedelta(seconds=settings.dispatch_retry_seconds))
     db.commit()
