@@ -130,5 +130,22 @@ must be validated on the candidate branch before submission.
 - Backend regression tests with bonuses enabled: 6 passed.
 - Backend regression tests with bonuses disabled: 6 passed.
 - Total: 36 successful test executions.
-- Hosted bonus validation remains pending.
+- Hosted bonus validation completed successfully.
+
+
+## Hosted validation - 24 December 2026
+
+- Bonus integration tests: 3 passed in 22.11 seconds.
+- Hosted idempotency and rate-limit test: passed in 6.55 seconds.
+- Orders created, assigned and delivered: 5/5.
+- Double assignments: 0.
+- Capacity violations: 0.
+- Maximum observed rider load: 2.
+- P50 assignment latency: 2.299 seconds.
+- P95 assignment latency: 2.532 seconds.
+- Simulation duration: 7.98 seconds.
+
+All three bonus features verified on the live evaluation server.
+These are small-scale functional tests, not production-scale benchmarks.
+
 
