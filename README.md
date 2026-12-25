@@ -487,3 +487,10 @@ Local integration and backward compatibility tests passed.
 See [BONUS.md](BONUS.md) for implementation, configuration,
 test results, limitations and AI assistance disclosure.
 
+
+## Deployment reliability
+
+A read-only deployment checker and expanded CI workflow verify
+the public API contract, dashboard, authentication and both bonus modes.
+See [RELIABILITY.md](RELIABILITY.md) for instructions and test results.
+

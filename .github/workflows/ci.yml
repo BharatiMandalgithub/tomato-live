@@ -1,21 +1,45 @@
 name: Tomato Live backend tests
-on: [push, pull_request]
+"on": [push, pull_request]
+permissions:
+  contents: read
 jobs:
   integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        bonuses: ['false', 'true']
+    name: Integration (bonus flags = ${{ matrix.bonuses }})
     steps:
       - uses: actions/checkout@v4
-      - name: Configure test environment
-        run: cp .env.example .env
+      - name: Configure isolated test environment
+        env:
+          BONUS_MODE: ${{ matrix.bonuses }}
+        run: |
+          cp .env.example .env
+          printf '\nBONUS_BATCHING_ENABLED=%s\nBONUS_SURGE_ENABLED=%s\n' "$BONUS_MODE" "$BONUS_MODE" >> .env
       - name: Start the PostgreSQL, Redis, API and worker stack
         run: docker compose up -d --build --wait
-      - name: Unit tests
-        run: docker compose exec -T api python -m pytest -q tests/test_api.py
+      - name: Verify public deployment contract
+        run: docker compose exec -T api python -m scripts.verify_deployment --url http://127.0.0.1:8000 --health-attempts 1
+      - name: API, supervisor, dashboard and policy tests
+        run: docker compose exec -T api python -m pytest -q tests/test_api.py tests/test_render_start.py tests/test_dashboard.py tests/test_bonus_policy.py tests/test_verify_deployment.py
+      - name: Live bonus tests
+        if: matrix.bonuses == 'true'
+        run: docker compose exec -T -e RUN_LIVE_BONUS_TESTS=true api python -m pytest -q tests/test_live_bonus.py
       - name: Live concurrency and tracking tests
         run: docker compose exec -T -e RUN_LIVE_TESTS=true api python -m pytest -q tests/test_live_dispatch.py
+      - uses: actions/setup-node@v4
+        if: matrix.bonuses == 'true'
+        with:
+          node-version: '22'
+      - name: Frontend JavaScript and mock HTTP regression
+        if: matrix.bonuses == 'true'
+        run: node tests/frontend_mock.cjs
       - name: Service logs on failure
         if: failure()
         run: docker compose logs --tail 200
-      - name: Stop containers and test volumes
+      - name: Stop containers and ephemeral CI test volumes
         if: always()
         run: docker compose down -v
