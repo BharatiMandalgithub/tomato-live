@@ -18,13 +18,13 @@ jobs:
           BONUS_MODE: ${{ matrix.bonuses }}
         run: |
           cp .env.example .env
-          printf '\nBONUS_BATCHING_ENABLED=%s\nBONUS_SURGE_ENABLED=%s\n' "$BONUS_MODE" "$BONUS_MODE" >> .env
+          printf '\nBONUS_BATCHING_ENABLED=%s\nBONUS_SURGE_ENABLED=%s\nDISPATCH_SWEEP_WORKERS=2\n' "$BONUS_MODE" "$BONUS_MODE" >> .env
       - name: Start the PostgreSQL, Redis, API and worker stack
         run: docker compose up -d --build --wait
       - name: Verify public deployment contract
         run: docker compose exec -T api python -m scripts.verify_deployment --url http://127.0.0.1:8000 --health-attempts 1
       - name: API, supervisor, dashboard and policy tests
-        run: docker compose exec -T api python -m pytest -q tests/test_api.py tests/test_render_start.py tests/test_dashboard.py tests/test_bonus_policy.py tests/test_verify_deployment.py tests/test_simulator_metrics.py
+        run: docker compose exec -T api python -m pytest -q tests/test_api.py tests/test_render_start.py tests/test_dashboard.py tests/test_bonus_policy.py tests/test_verify_deployment.py tests/test_simulator_metrics.py tests/test_dispatch_performance.py
       - name: Live bonus tests
         if: matrix.bonuses == 'true'
         run: docker compose exec -T -e RUN_LIVE_BONUS_TESTS=true api python -m pytest -q tests/test_live_bonus.py

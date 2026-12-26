@@ -1,5 +1,6 @@
 """Optional routing policy adapter. Never acquires another order's row lock."""
 from collections import defaultdict
+from itertools import groupby
 from sqlalchemy import select
 from app.config import settings
 from app.models import Offer, Order, OrderStatus, RiderLocation
@@ -47,21 +48,26 @@ def rank_for_batch(db, order, candidates, now):
     """
     incoming = route_order(order)
     loads = workloads(db, [row[1] for row in candidates], now)
-    ranked = []
-    for pickup_distance, rider_id, lat, lng, _ in candidates:
-        owned = loads[rider_id]
-        origin = (lat, lng)
-        if not owned:
-            score = shortest_route(origin, (incoming,)).distance_km
-        elif len(owned) == 1:
-            plan = plan_pair(origin, owned[0], incoming)
-            if plan is None:
+    # Distance is the primary key, so only equal-distance candidates must
+    # be scored together. Preserve the route tie-break and deterministic ID
+    # while avoiding work on every farther rider after finding a match.
+    for _, group in groupby(sorted(candidates, key=lambda row: row[0]),
+                            key=lambda row: row[0]):
+        ranked = []
+        for pickup_distance, rider_id, lat, lng, _ in group:
+            owned = loads[rider_id]
+            origin = (lat, lng)
+            if not owned:
+                score = shortest_route(origin, (incoming,)).distance_km
+            elif len(owned) == 1:
+                plan = plan_pair(origin, owned[0], incoming)
+                if plan is None:
+                    continue
+                score = plan.incremental_km
+            else:
                 continue
-            score = plan.incremental_km
-        else:
-            continue
-        ranked.append(batch_candidate_priority(pickup_distance, score, rider_id))
-    return [rider_id for _, _, rider_id in sorted(ranked)]
+            ranked.append(batch_candidate_priority(pickup_distance, score, rider_id))
+        yield from (rid for _, _, rid in sorted(ranked))
 
 
 def still_compatible(db, order, rider_id, load, now):

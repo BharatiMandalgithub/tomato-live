@@ -1,8 +1,10 @@
 """Celery Beat wakes a durable PostgreSQL queue; every job has a persisted due time."""
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from celery import Celery
 from app.config import settings
 from app.dispatch import dispatch_order, due_jobs
+from app.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 celery = Celery("tomato_live", broker=settings.redis_url, backend=settings.redis_url)
@@ -31,14 +33,25 @@ def dispatch_ready_order(order_id):
     return offer.id if offer else None
 
 
+def _process_one(order_id):
+    try:
+        dispatch_order(order_id)
+        return 1
+    except Exception:
+        # The committed due job remains available for a future sweep.
+        logger.exception("Dispatch failed for order %s", order_id)
+        return 0
+
+
 @celery.task(name="app.tasks.sweep_dispatch")
 def sweep_dispatch():
-    processed = 0
-    for order_id in due_jobs(limit=100):
-        try:
-            dispatch_order(order_id)
-            processed += 1
-        except Exception:
-            # The committed due job remains available for a future sweep.
-            logger.exception("Dispatch failed for order %s", order_id)
-    return processed
+    order_ids = due_jobs(limit=100)
+    # Each call opens its own SessionLocal; no Session is shared between
+    # threads. Bound parallel I/O by the worker SQL connection pool.
+    workers = min(settings.dispatch_sweep_workers, settings.db_pool_size, len(order_ids))
+    if workers <= 1:
+        return sum(_process_one(oid) for oid in order_ids)
+    # Initialize the process-local Redis client before threads use it.
+    get_redis()
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dispatch") as pool:
+        return sum(pool.map(_process_one, order_ids))

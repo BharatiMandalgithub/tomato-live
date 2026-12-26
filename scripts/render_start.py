@@ -53,6 +53,8 @@ def main():
     os.environ.setdefault("DB_MAX_OVERFLOW", "2")
     os.environ.setdefault("REDIS_MAX_CONNECTIONS", "12")
     os.environ.setdefault("CELERY_BROKER_POOL_LIMIT", "3")
+    os.environ.setdefault("DISPATCH_POLL_SECONDS", "1")
+    os.environ.setdefault("DISPATCH_SWEEP_WORKERS", "2")
 
     from app.config import settings
     from app.database import engine, initialize_database

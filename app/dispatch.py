@@ -69,12 +69,17 @@ def count_assigned(db, rider_id):
 
 
 def rider_load(db, rider_id, now, excluding=None):
-    active = count_assigned(db, rider_id)
-    q = select(func.count()).select_from(Offer).where(
+    # A single SQL round trip and statement snapshot. Callers still hold
+    # the rider row lock before relying on these authoritative counts.
+    assigned = select(func.count()).select_from(Order).where(
+        Order.rider_id == rider_id, Order.status.in_(ACTIVE))
+    pending = select(func.count()).select_from(Offer).where(
         Offer.rider_id == rider_id, Offer.status == "PENDING", Offer.expires_at > now)
     if excluding is not None:
-        q = q.where(Offer.id != excluding)
-    return active, active + (db.scalar(q) or 0)
+        pending = pending.where(Offer.id != excluding)
+    active, reserved = db.execute(select(assigned.scalar_subquery(),
+                                         pending.scalar_subquery())).one()
+    return active, active + reserved
 
 
 def is_online(db, rider_id, now):
@@ -127,6 +132,8 @@ def candidate_riders(db, order, now, radius=None, details=False):
                       .where(User.role == Role.rider, User.is_active.is_(True),
                              User.capacity > assigned_count + reserved_count, RiderLocation.updated_at > cutoff,
                              spatial)).all()
+    if not rows:
+        return []
     recent = set(db.scalars(select(Offer.rider_id).where(
         Offer.order_id == order.id, Offer.status.in_(("EXPIRED", "REJECTED", "CANCELLED")),
         Offer.created_at > now - timedelta(seconds=max(60, settings.offer_timeout_seconds * 2)))).all())
@@ -163,8 +170,16 @@ def candidate_passes(db, order, now):
         return (rank_for_batch(db, order, rows, now) if settings.bonus_batching_enabled
                 else [row[1] for row in rows])
 
-    initial = rank(normal)
-    yield initial
+    # Ranking is lazy: record only candidates actually tried. If the
+    # normal pass succeeds, do not score farther, unused routes.
+    initial = set()
+
+    def normal_candidates():
+        for rider_id in rank(normal):
+            initial.add(rider_id)
+            yield rider_id
+
+    yield normal_candidates()
     if not settings.bonus_surge_enabled:
         return
     decision = surge_decision(
@@ -180,8 +195,7 @@ def candidate_passes(db, order, now):
     if decision.active and decision.search_radius_km > settings.dispatch_radius_km:
         expanded = candidate_riders(db, order, now, decision.search_radius_km, details=True)
         # Exclude previously attempted candidates. Still enforce normal constraints.
-        attempted = set(initial)
-        extra = [row for row in expanded if row[1] not in attempted]
+        extra = [row for row in expanded if row[1] not in initial]
         if extra:
             logger.info("Surge search order=%s reason=%s pressure=%.2f radius_km=%.2f",
                         order.id, decision.reason, decision.pressure_ratio, decision.search_radius_km)
@@ -213,24 +227,28 @@ def create_next_offer(db: Session, order_id: str):
         for rider_id in rider_ids:
             # SKIP LOCKED avoids blocking on a candidate being assigned concurrently.
             rider = lock_rider(db, rider_id, skip_locked=True)
-            if rider is None or not rider.is_active or not is_online(db, rider_id, now):
+            candidate_now = now_utc()
+            if rider is None or not rider.is_active or not is_online(db, rider_id, candidate_now):
                 continue
-            active, load = rider_load(db, rider_id, now)
+            active, load = rider_load(db, rider_id, candidate_now)
             rider.active_load = active  # display counter, authoritative count is queried under lock
             if load >= rider.capacity:
                 continue
-            if settings.bonus_batching_enabled and not still_compatible(db, order, rider_id, load, now):
+            if settings.bonus_batching_enabled and not still_compatible(db, order, rider_id, load, candidate_now):
                 continue
+            # Start the offer window at issuance, not before the candidate
+            # search. The accept endpoint still enforces the exact expiry.
+            issued_at = now_utc()
             offer = Offer(id=str(uuid4()), order_id=order.id, rider_id=rider.id,
-                          status="PENDING", created_at=now,
-                          expires_at=now + timedelta(seconds=settings.offer_timeout_seconds))
+                          status="PENDING", created_at=issued_at,
+                          expires_at=issued_at + timedelta(seconds=settings.offer_timeout_seconds))
             db.add(offer)
             queue_order(db, order.id, offer.expires_at)
             db.commit()
             publish_order_event(order.id, {"type": "offer_created", "offer_id": offer.id})
             return offer
     # No available rider? Keep the durable job, don't drop the order.
-    queue_order(db, order.id, now + timedelta(seconds=settings.dispatch_retry_seconds))
+    queue_order(db, order.id, now_utc() + timedelta(seconds=settings.dispatch_retry_seconds))
     db.commit()
     return None
 

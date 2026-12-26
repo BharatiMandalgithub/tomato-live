@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     location_offline_seconds: int = Field(default=60, gt=0)
     dispatch_queue_name: str = "tomato.dispatch"
     dispatch_poll_seconds: float = Field(default=0.5, gt=0)
+    dispatch_sweep_workers: int = Field(default=1, ge=1, le=4)
     dispatch_retry_seconds: float = Field(default=1.0, gt=0)
     rate_limit_per_minute: int = Field(default=2400, ge=0)
     support_rate_limit_per_minute: int = Field(default=30, ge=0)

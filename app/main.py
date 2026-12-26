@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.actors import add_actor
+from app.actors import add_actors
 from app.bonus_api import router as bonus_router
 from app.config import settings
 from app.database import SessionLocal, get_db, initialize_database
@@ -25,7 +25,7 @@ from app.dispatch import (as_utc, count_assigned, drop_job, is_online, lock_orde
                           lock_rider, now_utc, queue_order, rider_load)
 from app.models import (ActorLocation, DelayReport, Offer, Order, OrderStatus, PaymentEvent,
                         RiderLocation, Role, User)
-from app.redis_client import index_location, publish_order_event
+from app.redis_client import index_location, index_locations, publish_order_event
 from app.schemas import (ActorsRequest, LocationPing, OrderCreate, PaymentWebhook, StatusUpdate, SupportAsk,
                          ActorsResponse, OrderSummary, OffersResponse, PaymentResult,
                          OrderSnapshot, AcceptResult, ErrorResponse)
@@ -88,12 +88,12 @@ def create_eval_actors(body: ActorsRequest, db: Session = Depends(get_db)):
     result = {"riders": [], "restaurants": [], "customers": []}
     for role, count in ((Role.rider, body.riders), (Role.restaurant, body.restaurants),
                         (Role.customer, body.customers)):
-        for _ in range(count):
-            result[role.value+"s"].append(add_actor(db, role, body.rider_capacity, body.near.lat, body.near.lng))
+        result[role.value+"s"] = add_actors(
+            db, role, count, body.rider_capacity, body.near.lat, body.near.lng)
     db.commit()
     timestamp = now_utc().timestamp()
-    for rider in result["riders"]:
-        index_location(rider["id"], body.near.lat, body.near.lng, timestamp)
+    index_locations([rider["id"] for rider in result["riders"]],
+                    body.near.lat, body.near.lng, timestamp)
     return result
 
 

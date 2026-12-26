@@ -28,17 +28,28 @@ def publish_order_event(order_id: str, payload: dict):
         pass
 
 
-def index_location(rider_id, lat, lng, timestamp):
+def index_locations(rider_ids, lat, lng, timestamp):
+    """Batch initial cache updates; normal location pings use the same path."""
+    if not rider_ids:
+        return
     try:
         r = get_redis()
-        # Pipeline reduces round-trips.
-        with r.pipeline(transaction=True) as p:
-            p.geoadd("tomato:riders", (lng, lat, rider_id))
-            p.set(f"tomato:rider:{rider_id}:last_seen", timestamp,
-                  ex=settings.location_offline_seconds * 2)
-            p.execute()
+        # Bound each Redis transaction and reduce network round-trips for
+        # actor provisioning. Durable SQL locations remain authoritative.
+        for start in range(0, len(rider_ids), 100):
+            chunk = rider_ids[start:start+100]
+            with r.pipeline(transaction=True) as p:
+                for rider_id in chunk:
+                    p.geoadd("tomato:riders", (lng, lat, rider_id))
+                    p.set(f"tomato:rider:{rider_id}:last_seen", timestamp,
+                          ex=settings.location_offline_seconds * 2)
+                p.execute()
     except redis.RedisError:
         pass
+
+
+def index_location(rider_id, lat, lng, timestamp):
+    index_locations([rider_id], lat, lng, timestamp)
 
 
 _LIMIT_SCRIPT = """
