@@ -9,7 +9,7 @@ This is a self-audit, not an official evaluator result or a claim of awarded poi
 | Location store (10) | Redis GEO spatial index plus indexed PostgreSQL last-location UPSERT. Freshness tested against true 60-second silence. |
 | Dispatch under concurrency (20) | READY commits a durable dispatch job. Celery workers select riders asynchronously using row locks, capacity reservations and unique partial offer indexes. Real 30-second offer expiry and late acceptance rejection. No assignment inside the order HTTP request. |
 | Realtime tracking and ETA (15) | Authenticated SSE stream: initial snapshot, changed location, status, ETA, heartbeat. Offline ETA null; delivered ETA zero. Terminal orders no longer expose later rider locations. ETA is distance/speed estimate, not traffic routing. |
-| Payment webhook (10) | HMAC-SHA256 over timestamp and exact raw body, timestamp window, amount/state checks, unique event ID. Valid duplicate deliveries are acknowledged but cannot apply payment again; invalid/stale signatures rejected. |
+| Payment webhook (10) | HMAC-SHA256 over timestamp and exact raw body, timestamp window, amount/state checks, unique event ID. Valid duplicate deliveries return HTTP 409 and cannot apply payment again; invalid/stale signatures return HTTP 401. |
 | AI support (10) | Offline supervised intent classification, real authorized fetch_order and classify_delay tools, verified status/ETA from DB, optional external model selects allowlisted tool via function calling. Admin-only /api/admin/delays exposes persisted reasons and evidence. No invented status. No paid model key required for local mode. |
 | Engineering (10) | Separate modules, Docker Compose, non-root worker, GitHub Actions CI, README, regression tests, synthetic simulator, HTTPS deployment template and test report. Public repo and hosted demo verified; expanded two-mode CI passed. Read-only hosted checks passed 10/10 on 26 December. |
 | Bonus (+30 possible) | Redis rate limiting, compatible two-order route batching and surge-aware radius expansion implemented. Local and hosted integration tests passed (see BONUS.md); route geometry is approximate and surge is not pricing. |
@@ -87,3 +87,7 @@ Optional route batching, surge-aware dispatch and rate limits were tested locall
 ### Remaining submission gates
 
 Confirm repository visibility and creation date, inspect actual tracked files and history for private credentials, record real fourth- and fifth-day work and confirm permitted AI use and personal understanding. Perform a final hosted functional check. Resolve hosting availability through 31 January 2027 before locking the submission URL, and submit by 27 December 2026, 11:59 PM IST (per the supplied instructions).
+
+## Final hardening validation gates
+
+See FINAL_HARDENING.md. The code adds nearest-rider/batching regression coverage, explicit payment replay rejection, ETA trend coverage and corrected simulator metrics. Full integration, hosted 300-order/100-rider performance, continuous availability and the official evaluator remain separate validation gates. Do not treat source changes alone as passing results.

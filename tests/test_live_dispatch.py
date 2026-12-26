@@ -166,8 +166,10 @@ def test_payment_replay_parallel_and_forgery(client):
     body,h=signed_payment(order["id"],order["total"],SECRET)
     with ThreadPoolExecutor(max_workers=6) as pool:
         results=list(pool.map(lambda _:client.post("/api/payments/webhook",content=body,headers=h),range(6)))
-    assert all(r.status_code==200 for r in results),[r.text for r in results]
+    assert sorted(r.status_code for r in results)==[200]+[409]*5, [r.text for r in results]
     assert sum(r.json().get("processed",False) for r in results)==1
+    actual=req(client,"GET",f"/api/orders/{order['id']}",headers=auth(a["customers"][0]))
+    assert actual["payment_status"]=="PAID"
     body,h=signed_payment(order["id"],order["total"],SECRET)
     assert client.post("/api/payments/webhook",content=body,headers=h).status_code==409
 
@@ -187,6 +189,13 @@ def test_sse_tracking_support(client):
         first=next(json.loads(line[6:]) for line in lines if line.startswith("data: "))
         assert first["status"]=="READY"
         status(client,rider,order["id"],"PICKED_UP")
+        ping(client,rider,near["lat"]-.02,near["lng"])
+        for _ in range(8):
+            farther=next(json.loads(line[6:]) for line in lines if line.startswith("data: "))
+            if farther["status"]=="PICKED_UP" and farther["lat"]==near["lat"]-.02:
+                break
+        assert farther["status"]=="PICKED_UP" and farther["lat"]==near["lat"]-.02
+        assert farther["eta_seconds"] is not None and farther["eta_seconds"]>60
         ping(client,rider,near["lat"]+.002,near["lng"]+.002)
         for _ in range(8):
             current=next(json.loads(line[6:]) for line in lines if line.startswith("data: "))
@@ -194,6 +203,7 @@ def test_sse_tracking_support(client):
                 break
         assert current["status"]=="PICKED_UP" and current["lat"]==near["lat"]+.002
         assert current["eta_minutes"] is not None
+        assert current["eta_seconds"] < farther["eta_seconds"], (farther,current)
         support=req(client,"POST","/api/support/ask",headers=auth(customer),
                     json={"order_id":order["id"],"question":"Why is my order late?"})
         assert support["status"]=="PICKED_UP"

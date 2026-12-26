@@ -103,3 +103,7 @@ The 20-order run used concurrency 8; all three used race mode. These are hosted 
 ### Scope
 
 No official evaluator score is claimed. Original 300-order/100-rider tests were local. No sustained 50,000-order/day benchmark, real traffic routing, independent security audit or live external LLM provider test. Free hosting has resource and inactivity limits; successful health checks do not certify continuous availability through 31 January 2027. Evaluation hook and mock payment key are for synthetic evaluation only.
+
+## Final hardening — 26 December 2026
+
+A previous five-order p95 used a lower rank; previous measurements are retained as historical observations. Current simulator reports the conventional median and nearest-rank p95, and race mode sends both acceptance requests concurrently. The updated webhook rejects replay with 409 rather than the former idempotent 200 acknowledgment. Development workspace: 11 route policy, 12 smoke-check and 6 simulator tests passed (29 total), plus both normal and replay-recovery JavaScript mock runs. Python and JavaScript syntax checks passed. PostgreSQL/Redis/Celery, candidate CI and hosted validation remain pending until actually executed; see FINAL_HARDENING.md.

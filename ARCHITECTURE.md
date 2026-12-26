@@ -141,7 +141,7 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Payment is separate from order status. Signed `payment.succeeded` requests validate HMAC-SHA256 over the original raw body and timestamp, a 300-second freshness window, the exact amount in cents and payment event ID. Signature forgery and staleness return 401; conflicting or already-paid events return 409. An identical valid replay is acknowledged with `duplicate:true, processed:false`, so it has no second payment effect. Real refunds are not included in the mock.
+Payment is separate from order status. Signed `payment.succeeded` requests validate HMAC-SHA256 over the original raw body and timestamp, a 300-second freshness window, the exact amount in cents and payment event ID. Signature forgery and staleness return 401; conflicting or already-paid events return 409. An identical valid replay returns HTTP 409, with no second payment effect. The original successful payment is unchanged. Real refunds are not included in the mock.
 
 ## 4. Dispatch and acceptance sequence
 
@@ -221,3 +221,7 @@ Optional compatible two-order route batching and surge-aware radius expansion ar
 - **Flags:** BONUS_BATCHING_ENABLED and BONUS_SURGE_ENABLED default false and were enabled on the hosted demo. Base concurrency regression tests passed in both modes. No database schema change.
 - **Dashboard:** app/web/ presents synthetic customer, restaurant and rider workflow and SSE, with mock payments only.
 - **Reliability:** scripts/verify_deployment.py checks public HTTP contracts without creating orders. CI tests both dispatch modes. Observed 58–73 second cold starts are an availability limitation; passing smoke checks do not guarantee worker health or continuous availability through 31 January 2027.
+
+## Dispatch priority and explicit replay rejection
+
+With batching enabled, filter incompatible occupied riders first, then sort eligible riders by pickup distance, marginal route distance and rider ID. A farther compatible batch cannot outrank a nearer eligible rider merely on mileage savings. Equal-distance ties can prefer batching; rider and order row locks, reservations and expiry checks remain unchanged. Replay conflict responses preserve the original payment commit.

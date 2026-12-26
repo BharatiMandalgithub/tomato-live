@@ -30,7 +30,11 @@ def test_payment_signature():
     sig=hmac.new(b"whsec_aiopen_r2_test",ts.encode()+b"."+body,hashlib.sha256).hexdigest()
     r=client.post("/api/payments/webhook",content=body,headers={"Content-Type":"application/json","X-Signature":f"t={ts},v1={sig}"})
     assert r.status_code==200
-    assert client.post("/api/payments/webhook",content=body,headers={"Content-Type":"application/json","X-Signature":f"t={ts},v1={sig}"}).json()["duplicate"]
+    replay=client.post("/api/payments/webhook",content=body,headers={"Content-Type":"application/json","X-Signature":f"t={ts},v1={sig}"})
+    assert replay.status_code==409 and replay.json()["error"]["code"]==409
+    assert client.post("/api/payments/webhook",content=body,headers={"Content-Type":"application/json"}).status_code==401
+    actual=client.get(f"/api/orders/{order['id']}",headers={"Authorization":headers["Authorization"]})
+    assert actual.json()["payment_status"]=="PAID"
 
 
 def test_validation_role_and_unpaid_transition():

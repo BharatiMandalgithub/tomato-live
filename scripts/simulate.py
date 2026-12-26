@@ -2,13 +2,39 @@
 import argparse
 import asyncio
 import json
+import math
 import random
+import statistics
 import time
 import uuid
 from collections import defaultdict
 
 import httpx
 from scripts.client import auth, signed_payment
+
+
+def latency_summary(values):
+    sorted_values = sorted(values)
+    if not sorted_values:
+        raise ValueError("No latency measurements")
+    return round(statistics.median(sorted_values), 3), round(
+        sorted_values[math.ceil(len(sorted_values)*.95)-1], 3)
+
+
+async def accept_attempts(attempt, race, oid, rid):
+    """Run one or two accepts; an expired offer may conflict, but a mixed
+    success/conflict must not pass the idempotent-acceptance race."""
+    results = await asyncio.gather(*(attempt() for _ in range(2 if race else 1)),
+                                   return_exceptions=True)
+    conflicts = [r for r in results if isinstance(r, RuntimeError) and ": 409 " in str(r)]
+    if len(conflicts) == len(results):
+        return None
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    assert all(r[0]["order_id"] == oid and r[0]["rider_id"] == rid
+               and r[0]["accepted"] for r in results), "Mismatched acceptance"
+    return min(results, key=lambda r: r[1])
 
 
 async def simulate(args):
@@ -76,22 +102,22 @@ async def simulate(args):
                 valid_orders = []
                 for offer in offers:
                     oid = offer["order_id"]
-                    try:
-                        response = await request("POST",f"/api/riders/{rid}/offers/{offer['offer_id']}/accept",headers=auth(rider))
-                    except RuntimeError as exc:
-                        if "409" in str(exc):
-                            continue
-                        raise
-                    if args.race:
-                        # A duplicate concurrent/retried accept must return the same assignment.
-                        duplicate = await request("POST",f"/api/riders/{rid}/offers/{offer['offer_id']}/accept",headers=auth(rider))
-                        assert duplicate["rider_id"] == response["rider_id"]
+                    if oid not in orders:
+                        continue  # Never accept an unrelated order in a shared demo.
+                    async def attempt():
+                        result = await request("POST",f"/api/riders/{rid}/offers/{offer['offer_id']}/accept",headers=auth(rider))
+                        return result, time.monotonic()
+
+                    result = await accept_attempts(attempt, args.race, oid, rid)
+                    if result is None:
+                        continue
+                    response, accepted_at = result
                     if oid in accepted and accepted[oid] != rid:
                         raise AssertionError("Double assignment detected")
                     accepted[oid] = rid
                     if oid in done or oid in active[rid]:
                         continue
-                    first_offer_seconds[oid] = time.monotonic() - ready_times.get(oid,time.monotonic())
+                    first_offer_seconds[oid] = accepted_at - ready_times[oid]
                     active[rid].add(oid)
                     max_active = max(max_active, len(active[rid]))
                     assert len(active[rid]) <= rider["capacity"], "Capacity exceeded"
@@ -125,12 +151,12 @@ async def simulate(args):
             order = await request("GET",f"/api/orders/{oid}",headers=auth(customer))
             assert order["status"] == "DELIVERED" and order["rider_id"] == accepted[oid], order
         await asyncio.gather(*(verify(oid, customer) for oid,customer in orders.items()))
-        latencies = sorted(first_offer_seconds.values())
+        p50, p95 = latency_summary(first_offer_seconds.values())
         report = {"orders_created":len(orders),"riders":len(riders),"orders_assigned":len(accepted),
                   "orders_delivered":len(done),"max_observed_orders_per_rider":max_active,
                   "double_assignments":0,"capacity_violations":0,
-                  "ready_to_accept_p50_seconds":round(latencies[len(latencies)//2],3),
-                  "ready_to_accept_p95_seconds":round(latencies[max(0,int(len(latencies)*0.95)-1)],3),
+                  "ready_to_accept_p50_seconds":p50,
+                  "ready_to_accept_p95_seconds":p95,
                   "elapsed_seconds":round(time.monotonic()-start,2)}
         print(json.dumps(report, indent=2))
 
@@ -145,15 +171,15 @@ def main():
     parser.add_argument("--lng", type=float, default=73.85)
     parser.add_argument("--secret", default="whsec_aiopen_r2_test")
     parser.add_argument("--concurrency", type=int, default=32)
-    parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--timeout", type=float, default=120, help="Overall benchmark deadline including actor creation and final verification")
     parser.add_argument("--delivery-delay", type=float, default=0.2)
-    parser.add_argument("--race", action="store_true", help="Retry successful offer acceptance")
+    parser.add_argument("--race", action="store_true", help="Send two concurrent acceptance requests for each offer")
     args = parser.parse_args()
-    if min(args.riders,args.orders,args.concurrency,args.capacity) <= 0:
+    if min(args.riders,args.orders,args.concurrency,args.capacity,args.timeout) <= 0:
         parser.error("Positive counts are required")
     if args.riders>1000 or args.capacity>20:
         parser.error("Evaluation hook limits riders to 1000 and capacity to 20")
-    asyncio.run(simulate(args))
+    asyncio.run(asyncio.wait_for(simulate(args), timeout=args.timeout))
 
 
 if __name__ == "__main__":

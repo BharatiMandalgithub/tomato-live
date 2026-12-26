@@ -178,7 +178,7 @@ Header: `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw bod
 
 **Evaluation secret:** `whsec_aiopen_r2_test`.
 
-The raw bytes, timestamp, exact amount and payment/order state are checked. The timestamp must be within 300 seconds of server time. For a repeated event with the same order/amount, the endpoint returns `duplicate:true, processed:false` without another mutation. Conflicting event IDs, a second payment, forged/stale signatures and wrong amounts fail. Success records payment_status=PAID; restaurant acceptance is separate. A repeated valid event is acknowledged without processing it again; stale/forged signatures are rejected.
+The raw bytes, timestamp, exact amount and payment/order state are checked. The timestamp must be within 300 seconds of server time. A repeated event with the same order/amount returns HTTP 409 with the consistent error envelope; the original committed payment remains paid and is not applied again. Conflicting event IDs, a second payment, forged/stale signatures and wrong amounts fail. Success records payment_status=PAID; restaurant acceptance is separate. A repeated signed event is explicitly rejected as a replay; stale/forged or missing signatures return HTTP 401. The OpenAPI document declares X-Signature required.
 
 The helper in `scripts/client.py` signs exactly the bytes it sends.
 
@@ -497,3 +497,6 @@ A read-only deployment checker and expanded CI workflow verify
 the public API contract, dashboard, authentication and both bonus modes.
 See [RELIABILITY.md](RELIABILITY.md) for instructions and test results.
 
+## Final evaluator hardening — 26 December 2026
+
+The nearest eligible rider takes priority even with route batching enabled. Replayed mock payment events return 409 without a second payment effect. The simulator now races two accepts and reports median and nearest-rank p95; the public checker verifies the mandatory signature header. See [FINAL_HARDENING.md](FINAL_HARDENING.md) for changes, validation scope and remaining hosting/load gates. ChatGPT assisted with these source, regression test and documentation changes; deployment and integration results must be recorded after actual execution.

@@ -126,3 +126,7 @@ def surge_decision(backlog: int, free_slots: int, normal_radius_km: float,
     reason = 'demand_pressure' if congested else 'prolonged_wait' if aged else 'normal'
     radius = max(normal_radius_km, min(max_radius_km, normal_radius_km*multiplier)) if congested or aged else normal_radius_km
     return SurgeDecision(congested or aged, pressure, radius, reason)
+
+def batch_candidate_priority(pickup_km: float, incremental_km: float, rider_id: str):
+    """Mandatory nearest eligible rider first; route efficiency only breaks ties."""
+    return pickup_km, incremental_km, rider_id

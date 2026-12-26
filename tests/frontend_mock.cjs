@@ -21,7 +21,7 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/health')return send({status:'ok'});
     if(p==='/api/eval/actors'){assert.equal(data.riders,1);assert.equal(data.rider_capacity,2);actorCount++;riderPos=data.near;return send({customers:[customer],restaurants:[restaurant],riders:[rider]});}
     if(p==='/api/orders'){authorize(customer);assert.equal(data.restaurant_id,restaurant.id);if(order){assert.equal(req.headers['idempotency-key'],requestKey);replayCount++;return send(order,201);}requestKey=req.headers['idempotency-key'];assert.ok(requestKey);order={id:'order-12345678',status:'PLACED',payment_status:'PENDING',total:data.total,pickup:data.pickup,dropoff:data.dropoff,rider_id:null};return send(order,201);}
-    if(p==='/api/payments/webhook'){const fields=Object.fromEntries(req.headers['x-signature'].split(',').map(x=>x.split('=')));assert.equal(fields.v1,crypto.createHmac('sha256','whsec_aiopen_r2_test').update(fields.t+'.'+raw).digest('hex'));assert.equal(data.data.order_id,order.id);assert.equal(data.data.amount,order.total);paymentChecked=true;order.payment_status='PAID';send({processed:true,received:true,duplicate:false});return emit();}
+    if(p==='/api/payments/webhook'){const fields=Object.fromEntries(req.headers['x-signature'].split(',').map(x=>x.split('=')));assert.equal(fields.v1,crypto.createHmac('sha256','whsec_aiopen_r2_test').update(fields.t+'.'+raw).digest('hex'));assert.equal(data.data.order_id,order.id);assert.equal(data.data.amount,order.total);paymentChecked=true;order.payment_status='PAID';if(process.env.MOCK_REPLAY_PAYMENT==='true')send({error:{code:409,message:'Payment event already processed'}},409);else send({processed:true,received:true,duplicate:false});return emit();}
     if(p===`/api/orders/${order?.id}/track`){authorize(customer);res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache'});streams.add(res);res.on('close',()=>streams.delete(res));emit();return;}
     if(p===`/api/orders/${order?.id}`){authorize(customer);return send(snapshot());}
     if(p===`/api/orders/${order?.id}/status`){authorize(['ACCEPTED','READY'].includes(data.status)?restaurant:rider);order.status=data.status;send(order);return emit();}
@@ -60,13 +60,13 @@ async function until(predicate, label){for(let i=0;i<100;i++){if(predicate())ret
     await until(()=>elements['health-badge'].className.includes('healthy'),'health');
     await click('setup');assert.equal(actorCount,1);await click('order-form','submit');assert.equal(order.status,'PLACED');
     await until(()=>elements['stream-state'].textContent==='Live','tracking');
-    await click('pay');assert.ok(paymentChecked);assert.equal(order.payment_status,'PAID');
+    await click('pay');assert.ok(paymentChecked);assert.equal(order.payment_status,'PAID');assert.equal(elements['stat-payment'].textContent,'Paid');assert.match(elements.feedback.textContent,/Mock payment confirmed/);
     await click('replay');assert.equal(replayCount,1);await click('accept-food');assert.equal(order.status,'ACCEPTED');
     await click('ready');assert.equal(order.status,'READY');await until(()=>!elements['accept-offer'].disabled,'offer');await click('accept-offer');assert.equal(order.rider_id,rider.id);
     await click('pickup');assert.equal(order.status,'PICKED_UP');await click('move');assert.notDeepEqual(riderPos,order.pickup);
     await click('support-form','submit');assert.ok(supportChecked);assert.match(elements.answer.textContent,/PICKED_UP/);
     await click('deliver');assert.equal(order.status,'DELIVERED');assert.equal(elements['stat-status'].textContent,'Delivered');assert.equal(elements['stat-eta'].textContent,'0 min');
     await click('reset');assert.equal(elements['stat-status'].textContent,'Not started');
-    console.log('Dashboard JS + mock HTTP regression passed: health, actor setup, create, HMAC payment, idempotency, dispatch, authenticated SSE, movement, support, delivery, reset.');
+    console.log('Dashboard JS + mock HTTP regression passed: health, actor setup, create, HMAC payment/replay recovery, idempotency, dispatch, authenticated SSE, movement, support, delivery, reset.');
   }finally{for(const t of timers)clearTimeout(t);for(const t of intervals)clearInterval(t);for(const res of streams)res.end();server.close();server.closeAllConnections?.();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

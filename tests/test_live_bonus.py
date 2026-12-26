@@ -126,3 +126,24 @@ def test_surge_reaches_rider_beyond_normal_radius(client):
     assert route(client, rider)["batch_size"] == 2
     finish(client, rider, first)
     finish(client, rider, second)
+
+def test_nearest_eligible_even_when_farther_batch_is_cheaper(client):
+    near = fresh_near()
+    a = actors(client, near, riders=2, customers=2, capacity=2)
+    occupied, idle = a["riders"]
+    restaurant = a["restaurants"][0]
+    ping(client, occupied, near["lat"], near["lng"])
+    ping(client, idle, near["lat"]+.008, near["lng"])
+    first = ready(client, a["customers"][0], restaurant, near)
+    r, o = await_offer(client, [occupied, idle], first["id"])
+    assert r["id"] == occupied["id"]
+    assert accept(client, r, o).status_code == 200
+    # Same route would have zero marginal cost for occupied, but idle is nearer.
+    ping(client, occupied, near["lat"]+.003, near["lng"])
+    ping(client, idle, near["lat"]+.0001, near["lng"])
+    second = ready(client, a["customers"][1], restaurant, near)
+    r, o = await_offer(client, [occupied, idle], second["id"])
+    assert r["id"] == idle["id"], "Marginal mileage must not outrank nearest eligible rider"
+    assert accept(client, r, o).status_code == 200
+    finish(client, occupied, first)
+    finish(client, idle, second)

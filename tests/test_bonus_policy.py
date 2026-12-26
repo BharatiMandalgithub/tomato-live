@@ -1,7 +1,7 @@
 """Pure route and demand policy tests, runnable without external services."""
 import unittest
 
-from app.bonus_policy import RouteOrder, compatible_batch, shortest_route, surge_decision
+from app.bonus_policy import RouteOrder, batch_candidate_priority, compatible_batch, distance, shortest_route, surge_decision
 
 
 class BonusPolicyTests(unittest.TestCase):
@@ -43,6 +43,20 @@ class BonusPolicyTests(unittest.TestCase):
         a = shortest_route(self.origin, (self.first, self.aligned))
         b = shortest_route(self.origin, (self.aligned, self.first))
         self.assertEqual(a, b)
+
+    def test_nearest_rider_beats_farther_zero_incremental_batch(self):
+        incoming = RouteOrder("new", (18.52, 73.85), (18.53, 73.86))
+        existing = RouteOrder("old", incoming.pickup, incoming.dropoff)
+        near, far = (18.5201, 73.85), (18.523, 73.85)
+        plan = compatible_batch(far, existing, incoming, .75, .1)
+        self.assertIsNotNone(plan)
+        self.assertLess(plan.incremental_km, shortest_route(near, (incoming,)).distance_km)
+        self.assertLess(batch_candidate_priority(distance(near, incoming.pickup),
+                        shortest_route(near, (incoming,)).distance_km, "idle"),
+                        batch_candidate_priority(distance(far, incoming.pickup), plan.incremental_km, "batch"))
+
+    def test_equal_pickup_distance_prefers_batch_saving(self):
+        self.assertLess(batch_candidate_priority(.1, .05, "batch"), batch_candidate_priority(.1, 1.2, "idle"))
 
     def test_no_surge_when_supply_is_sufficient(self):
         decision = surge_decision(3, 4, 5)

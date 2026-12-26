@@ -10,7 +10,7 @@ to false; the original nearest-rider selection is used when both are false.
 
 | Bonus | Behavior |
 | --- | --- |
-| Route batching | Compare remaining single-order mileage with feasible two-order routes; consider pending reservations as well as assigned orders. Prefer the lowest incremental distance, subject to capacity, geographical radius, online status, pickup-before-dropoff, maximum per-stop detour and minimum savings. |
+| Route batching | Compare remaining single-order mileage with feasible two-order routes; consider pending reservations as well as assigned orders. Filter for capacity, radius, online status and route compatibility (pickup precedence, detour, savings). Select the nearest eligible rider first; incremental distance breaks equal-distance ties. |
 | Surge-aware assignment | First attempt the normal dispatch radius. If no offer can be made, measure nearby READY unassigned demand versus eligible free capacity (including reservations). Increase search radius only under pressure or a prolonged wait with no nearby free slots. |
 | Rate limiting | The existing Redis-backed authenticated API and support limits remain unchanged, returning HTTP 429 and Retry-After when exceeded. |
 

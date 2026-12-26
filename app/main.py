@@ -164,12 +164,16 @@ def create_order(body: OrderCreate, response: Response,
     return order_summary(order)
 
 
-@app.post("/api/payments/webhook", response_model=PaymentResult, openapi_extra={"requestBody":{"required":True,"content":{"application/json":{
+@app.post("/api/payments/webhook", response_model=PaymentResult, openapi_extra={
+    "parameters":[{"in":"header","name":"X-Signature","required":True,
+                   "schema":{"type":"string"},"description":"t=<unix seconds>,v1=<hex HMAC-SHA256>"}],
+    "requestBody":{"required":True,"content":{"application/json":{
     "schema":{"type":"object","required":["id","type","data"],"properties":{"id":{"type":"string"},
                 "type":{"type":"string","enum":["payment.succeeded"]},
                 "data":{"type":"object","required":["order_id","amount"],"properties":{
                     "order_id":{"type":"string"},"amount":{"type":"number"}}}}}}}}})
-async def payment_webhook(request: Request, x_signature: str | None = Header(default=None, alias="X-Signature")):
+async def payment_webhook(request: Request):
+    x_signature = request.headers.get("X-Signature")
     raw = await request.body()
     if len(raw) > 65536:
         raise HTTPException(413, "Webhook body too large")
@@ -216,7 +220,8 @@ def payment_transaction(raw: bytes, x_signature: str | None, db: Session):
     def check_replay(previous):
         if previous.order_id != order.id:
             raise HTTPException(409, "Payment event ID conflicts with another order")
-        return {"received":True, "duplicate":True, "processed":False}
+        # Reject replay explicitly, while retaining the original committed payment.
+        raise HTTPException(409, "Payment event already processed")
 
     previous = db.get(PaymentEvent, event.id)
     if previous:

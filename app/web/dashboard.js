@@ -28,7 +28,7 @@ async function api(path, {method='GET', actor, data, headers={}, raw}={}) {
   try {
     const response = await fetch(path,{method,headers:{...(actor ? auth(actor) : {}), ...(data !== undefined || raw !== undefined ? {'Content-Type':'application/json'} : {}),...headers},body: raw ?? (data === undefined ? undefined : JSON.stringify(data)),signal:controller.signal,cache:'no-store'});
     const json = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(`${response.status}: ${json?.error?.message || response.statusText || 'Request failed'}`);
+    if (!response.ok) { const error = new Error(`${response.status}: ${json?.error?.message || response.statusText || 'Request failed'}`); error.status = response.status; throw error; }
     if(!json) throw new Error('Server returned an unexpected response.');
     return json;
   } catch (error) {
@@ -160,7 +160,16 @@ $('pay').addEventListener('click',run(async()=>{
   const timestamp=String(Math.floor(Date.now()/1000)), encoder=new TextEncoder();
   const key=await crypto.subtle.importKey('raw',encoder.encode(MOCK_WEBHOOK_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const signature=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(`${timestamp}.${body}`))),x=>x.toString(16).padStart(2,'0')).join('');
-  await api('/api/payments/webhook',{method:'POST',raw:body,headers:{'X-Signature':`t=${timestamp},v1=${signature}`}});await refresh();notify('Mock payment confirmed. No money was charged.');
+  try {
+    await api('/api/payments/webhook',{method:'POST',raw:body,headers:{'X-Signature':`t=${timestamp},v1=${signature}`}});
+  } catch (error) {
+    // A retry can correctly receive 409 after a response was lost. Never
+    // assume success: require the authenticated order to be actually PAID.
+    if(error.status !== 409) throw error;
+    await refresh();
+    if(state.order.payment_status !== 'PAID') throw error;
+  }
+  await refresh();notify('Mock payment confirmed. No money was charged.');
 }));
 async function updateStatus(status,actor){await api(orderPath('/status'),{method:'POST',actor,data:{status}});await refresh();notify(`Order ${label(status)}.`);}
 $('accept-food').addEventListener('click',run(()=>updateStatus('ACCEPTED',state.actors.restaurant)));

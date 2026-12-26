@@ -3,7 +3,7 @@ from collections import defaultdict
 from sqlalchemy import select
 from app.config import settings
 from app.models import Offer, Order, OrderStatus, RiderLocation
-from app.bonus_policy import RouteOrder, compatible_batch, shortest_route
+from app.bonus_policy import RouteOrder, batch_candidate_priority, compatible_batch, shortest_route
 
 ACTIVE = (OrderStatus.READY, OrderStatus.PICKED_UP)
 
@@ -42,8 +42,8 @@ def plan_pair(origin, existing, incoming):
 
 def rank_for_batch(db, order, candidates, now):
     """Candidates are already within radius, online, and have a free slot.
-    Compare marginal distance across compatible occupied and idle riders.
-    Idle-only ranking stays nearest-pickup (the delivery leg is constant).
+    Filter incompatible occupied riders. Rank eligible riders by pickup
+    distance first, then marginal route distance and deterministic rider ID.
     """
     incoming = route_order(order)
     loads = workloads(db, [row[1] for row in candidates], now)
@@ -60,7 +60,7 @@ def rank_for_batch(db, order, candidates, now):
             score = plan.incremental_km
         else:
             continue
-        ranked.append((score, pickup_distance, rider_id))
+        ranked.append(batch_candidate_priority(pickup_distance, score, rider_id))
     return [rider_id for _, _, rider_id in sorted(ranked)]
 
 

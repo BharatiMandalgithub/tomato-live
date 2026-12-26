@@ -38,4 +38,7 @@ def test_ui_does_not_change_required_api_schema():
         "/api/support/ask": "post",
     }.items():
         assert method in paths[path]
+    signature = [p for p in paths["/api/payments/webhook"]["post"]["parameters"]
+                 if p["name"].lower() == "x-signature" and p["in"] == "header"]
+    assert len(signature) == 1 and signature[0]["required"] is True
     assert client.get("/api/orders/not-an-order").status_code == 401

@@ -165,10 +165,15 @@ def check_openapi(result):
         and str(p.get("name", "")).lower() == "idempotency-key"
         and p.get("required") is True for p in order_params
     ), "Required Idempotency-Key header not documented")
+    signature = [p for p in paths["/api/payments/webhook"]["post"].get("parameters", [])
+                 if isinstance(p, dict) and p.get("in") == "header"
+                 and str(p.get("name", "")).lower() == "x-signature"]
+    require(len(signature) == 1 and signature[0].get("required") is True,
+            "Required X-Signature header not documented exactly once")
     track = paths["/api/orders/{order_id}/track"]["get"]
     require("text/event-stream" in track.get("responses", {}).get("200", {}).get("content", {}),
             "SSE media type not documented")
-    return f"{len(REQUIRED_OPERATIONS)} operations, idempotency and SSE documented"
+    return f"{len(REQUIRED_OPERATIONS)} operations, idempotency, webhook signature and SSE documented"
 
 
 def check_unauthenticated(result):

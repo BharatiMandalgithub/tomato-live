@@ -94,4 +94,6 @@ update. Record observed results, not assumed outcomes.
 - No runtime application changes were required.
 - Expanded GitHub Actions validation passed in both bonus modes (2m 45s).
 
+## Hardened public contract
 
+The checker still performs ten read-only requests. The OpenAPI check additionally requires exactly one required X-Signature header on the payment webhook. Existing smoke reports predate this stricter schema check.

@@ -37,3 +37,7 @@ Only the initial page/asset serving routes were added to the backend. This is an
 ## AI assistance disclosure — 24 December 2026
 
 ChatGPT generated the evaluation dashboard HTML, CSS and JavaScript, same-origin serving routes, documentation and frontend regression tests. It executed the syntax checks and mock HTTP workflow test described above. This is development assistance, distinct from the runtime support classifier. The submitter should review, test, understand and accurately disclose this work, and confirm the assignment permits the extent of AI assistance.
+
+## Payment replay recovery
+
+The payment endpoint rejects duplicate events with 409. If a response is lost and the user retries, the dashboard refreshes the authenticated order and only treats the conflict as success when its actual payment status is PAID. The normal successful payment path is unchanged.

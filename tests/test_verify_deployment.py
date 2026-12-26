@@ -19,6 +19,9 @@ def healthy_contract():
     paths["/api/orders"]["post"]["parameters"] = [
         {"in": "header", "name": "Idempotency-Key", "required": True}
     ]
+    paths["/api/payments/webhook"]["post"]["parameters"] = [
+        {"in": "header", "name": "X-Signature", "required": True}
+    ]
     paths["/api/orders/{order_id}/track"]["get"]["responses"] = {
         "200": {"content": {"text/event-stream": {}}}
     }
@@ -57,6 +60,17 @@ class DeploymentCheckTests(unittest.TestCase):
         doc = healthy_contract()
         doc["paths"]["/api/orders"]["post"]["parameters"][0]["required"] = False
         with self.assertRaisesRegex(ValueError, "Idempotency-Key"):
+            smoke.check_openapi(json_response(doc))
+
+    def test_required_webhook_signature_header(self):
+        doc = healthy_contract()
+        params = doc["paths"]["/api/payments/webhook"]["post"]["parameters"]
+        params[0]["required"] = False
+        with self.assertRaisesRegex(ValueError, "X-Signature"):
+            smoke.check_openapi(json_response(doc))
+        params[0]["required"] = True
+        params.append(dict(params[0]))
+        with self.assertRaisesRegex(ValueError, "X-Signature"):
             smoke.check_openapi(json_response(doc))
 
     def test_sse_media_type_required(self):
