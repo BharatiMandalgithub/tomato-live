@@ -7,20 +7,23 @@ import time
 from uuid import uuid4
 from pathlib import Path
 
+from anyio import to_thread
+
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.actors import add_actors
 from app.bonus_api import router as bonus_router
 from app.config import settings
-from app.database import SessionLocal, get_db, initialize_database
+from app.database import SessionLocal, get_db, initialize_database, is_sqlite
+from app.db_admission import DatabaseAdmission, DatabaseAdmissionMiddleware
 from app.dispatch import (as_utc, count_assigned, drop_job, is_online, lock_order,
                           lock_rider, now_utc, queue_order, rider_load)
 from app.models import (ActorLocation, DelayReport, Offer, Order, OrderStatus, PaymentEvent,
@@ -38,6 +41,14 @@ app = FastAPI(title="Tomato Live API", version="2.1.0",
               description="Food order dispatch, rider location, payments and live tracking.",
               responses={code: {"model":ErrorResponse} for code in (401,403,404,409,422,429,503)})
 initialize_database()
+# Do not let sync HTTP dependencies queue for pooled connections on the worker
+# threads needed to finish admitted requests. Keep a slot available to /health.
+# File-backed SQLite uses its own default SQLAlchemy pool; serialize DB work
+# conservatively there rather than applying the PostgreSQL pool settings.
+database_admission = DatabaseAdmission(
+    1 if is_sqlite else min(40, settings.db_pool_size + settings.db_max_overflow)
+)
+app.add_middleware(DatabaseAdmissionMiddleware, admission=database_admission)
 app.include_router(bonus_router)
 
 # The evaluation dashboard is served from the API's own origin. No CORS,
@@ -63,10 +74,12 @@ async def validation_error_handler(request, exc):
                          "details":[{"field": ".".join(map(str,e["loc"])), "message":e["msg"]} for e in exc.errors()]}})
 
 
+@app.exception_handler(PoolTimeoutError)
 @app.exception_handler(OperationalError)
 async def database_error_handler(request, exc):
     logger.exception("Database unavailable")
-    return JSONResponse(status_code=503, content={"error":{"code":503,"message":"Temporary database error; retry"}})
+    return JSONResponse(status_code=503, content={"error":{"code":503,"message":"Temporary database error; retry"}},
+                        headers={"Retry-After": "1"})
 
 
 @app.exception_handler(Exception)
@@ -179,7 +192,7 @@ async def payment_webhook(request: Request):
         raise HTTPException(413, "Webhook body too large")
     # Run database work in its own thread/session. A competing row-lock wait
     # must never block the event loop or another request's cleanup.
-    return await asyncio.to_thread(process_payment, raw, x_signature)
+    return await to_thread.run_sync(process_payment, raw, x_signature)
 
 
 def process_payment(raw: bytes, x_signature: str | None):
@@ -412,7 +425,8 @@ def track_order(order_id: str, request: Request, user: User = Depends(current_us
         last = None
         last_heartbeat = time.monotonic()
         while not await request.is_disconnected():
-            data = await asyncio.to_thread(fresh_snapshot, order_id)
+            async with database_admission.snapshot_slot():
+                data = await to_thread.run_sync(fresh_snapshot, order_id)
             if data is None:
                 break
             encoded = json.dumps(data, separators=(",", ":"))
