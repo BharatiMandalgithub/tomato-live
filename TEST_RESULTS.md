@@ -45,7 +45,7 @@ Raw simulator result: load-results.json.
 
 ## Submission limitations
 
-Public repository, public host and the official evaluator were not available here. The provided Docker Compose and HTTPS templates need to be run on the submitter's infrastructure. The optional hosted model routing was protocol-tested with a mocked provider, not a live API key; the offline supervised intent model and grounded status/ETA were tested. Rate limiting is the implemented bonus. Route-optimized batching and surge-aware dispatch are not claimed. See EVALUATION_CHECKLIST.md for a line-by-line review.
+At the 22 December baseline, no public repository or host was available in the validation environment. Later hosted evidence is recorded below; the official evaluator has not been run. The optional hosted model routing was protocol-tested with a mocked provider, not a live API key; the offline supervised intent model and grounded status/ETA were tested. At this baseline only rate limiting was implemented; batching and surge features were added and tested on 24 December. See EVALUATION_CHECKLIST.md for a line-by-line review.
 
 
 ## Additional Windows Docker verification — 22 December 2026
@@ -67,3 +67,39 @@ The applicant's terminal output from the extracted v2.1.0 project showed all fou
 | Evaluation time target | 120 seconds |
 
 The recorded laptop run meets the specified synthetic throughput target with 15.68 seconds to spare. The high READY-to-accept tail includes the simulated queue and acceptance wait; it does not prove that all individual offers or assignments occur within seconds. Results should be re-measured on the actual public deployment. No official evaluator score is claimed.
+
+## Consolidated validation — 23–26 December 2026
+
+Sources: applicant's reported terminal output, browser screenshots and CI results. These extend the dated baseline; repeated test runs are not counts of unique tests.
+
+### Hosted dispatch simulations
+
+| Metric | 23 Dec small | 23 Dec larger | 24 Dec bonuses enabled |
+|---|---:|---:|---:|
+| Orders created / assigned / delivered | 5 / 5 / 5 | 20 / 20 / 20 | 5 / 5 / 5 |
+| Riders | 5 | 10 | 5 |
+| Maximum active orders per rider | 2 | 2 | 2 |
+| Double assignments | 0 | 0 | 0 |
+| Capacity violations | 0 | 0 | 0 |
+| READY-to-accept p50 (s) | 2.177 | 8.799 | 2.299 |
+| READY-to-accept p95 (s) | 2.379 | 12.976 | 2.532 |
+| Elapsed (s) | 8.12 | 23.95 | 7.98 |
+
+The 20-order run used concurrency 8; all three used race mode. These are hosted functional tests, not 300-order hosted or production-scale benchmarks.
+
+### Dashboard and bonuses — 24 December
+
+- Local and hosted incognito desktop workflow completed; local support returned delivered state and retry returned the same order. Original dashboard/API/supervisor suite: 12 passed.
+- Local API, supervisor, dashboard and policy tests: 21 passed; bonus integration tests: 3 passed in 8.58 s; base integration: 6 passed with bonuses enabled, 6 passed with bonuses disabled (36 successful executions across these four runs).
+- Hosted bonus integration: 3 passed in 22.11 s; hosted concurrent idempotency and rate limit: 1 passed in 6.55 s. Hosted simulator as above. See BONUS.md.
+
+### Reliability — 25–26 December
+
+- Dependency-free checker: 11 passed; expanded Docker suite: 32 passed, 5 subtests passed. Local and hosted contract checks: 10/10 on 25 December.
+- GitHub Actions run #7 (commit 814f8e9, reliability-checks): both integration matrix jobs succeeded in 2m 45s. Two Node action-runtime deprecation warnings, not failures. Documentation merged to main at eb3a753.
+- Fresh 26 December hosted checker: 10/10 (health, dashboard, CSS, JavaScript, Swagger, 12-operation contract and four expected 401 responses). Initial health 58.188 s; subsequent requests 203–468 ms. Prior cold health response 72.875 s. These are an availability risk.
+- The checker is read-only; it does not verify delivery, worker health, payments or continuous uptime. See RELIABILITY.md.
+
+### Scope
+
+No official evaluator score is claimed. Original 300-order/100-rider tests were local. No sustained 50,000-order/day benchmark, real traffic routing, independent security audit or live external LLM provider test. Free hosting has resource and inactivity limits; successful health checks do not certify continuous availability through 31 January 2027. Evaluation hook and mock payment key are for synthetic evaluation only.

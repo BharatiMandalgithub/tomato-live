@@ -32,7 +32,7 @@ Only the initial page/asset serving routes were added to the backend. This is an
 - Python syntax compilation and JavaScript syntax check passed on 24 December 2026.
 - `node tests/frontend_mock.cjs` (Node 18+; built-in modules only) passed against a local mock HTTP API with a minimal DOM fixture: actor creation, order placement, signed webhook, idempotency, worker-offer response, authenticated SSE, state transitions, location update, support, terminal delivery and reset. This exercises the JavaScript requests and state, not a real browser or production worker.
 - `tests/test_dashboard.py` checks the static routes, unchanged required OpenAPI paths and unauthenticated request protection. Run it with the API and Render-start tests using Docker as above.
-- Full browser visual QA and the real PostgreSQL/Redis/Celery workflow with the new UI remain pending until verified locally and then on Render. The free deployment still cannot guarantee always-on availability or large-scale performance.
+- Subsequent applicant validation on 24 December completed the desktop browser workflow both locally and in a hosted incognito session, including delivery; local support and idempotency checks passed. The 12-test API/supervisor/dashboard suite passed. This is desktop functional validation, not exhaustive device/browser coverage. The free deployment still cannot guarantee always-on availability or large-scale performance.
 
 ## AI assistance disclosure — 24 December 2026
 

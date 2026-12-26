@@ -413,7 +413,7 @@ organizer before locking the submission URL. See official
 and [Supabase free project pausing](https://supabase.com/docs/guides/platform/free-project-pausing).
 
 The new supervisor's two process tests and syntax checks passed in isolation.
-The combined hosted API/worker and remote load test remain unverified.
+The hosted API/worker was validated in 5- and 20-order simulations on 23 December and a 5-order simulation with bonuses enabled on 24 December. These are functional tests, not a hosted 300-order benchmark.
 
 ## 8. Requirements matrix
 
@@ -430,11 +430,11 @@ See EVALUATION_CHECKLIST.md for a line-by-line audit of the exact original brief
 | M7 | Read-only tool-grounded order agent, offline ML intent classification, optional LLM function routing, and admin delay reports |
 | G1 | Live HTTP integration tests against PostgreSQL and Celery |
 | G2 | 200-order/100-rider simulator, configurable 300-order evaluation run |
-| Bonus | Redis-backed per-actor rate limits; up to rider capacity (not route-optimized batching) |
+| Bonus | Redis-backed rate limits, compatible two-order route batching and surge-aware rider assignment; see BONUS.md |
 
 ### Scope and limitations
 
-A single city demo: PostgreSQL-backed coordination and SQL snapshot streaming are straightforward and observable. For production, add schema migrations (the development app uses create_all and index creation), durable event history / reconnect replay, metrics and alerting, road-network routing, secure real payment/refund processing, a hashed request representation if adding non-price order metadata, and stronger secret management. No surge algorithm or optimized multi-order route planner is claimed. The PostgreSQL validation results are in TEST_RESULTS.md and load-results.json. The Docker/HTTPS VM template still needs to be exercised on the actual hosting account.
+A single city demo: PostgreSQL-backed coordination and SQL snapshot streaming are straightforward and observable. For production, add schema migrations (the development app uses create_all and index creation), durable event history / reconnect replay, metrics and alerting, road-network routing, secure real payment/refund processing, a hashed request representation if adding non-price order metadata, and stronger secret management. Optional compatible two-order route planning and surge-aware radius expansion are implemented and tested; neither is production traffic routing or pricing. The PostgreSQL validation results are in TEST_RESULTS.md and load-results.json. The alternative Docker/HTTPS VM template has not been independently deployed; the Render HTTPS demo has been exercised.
 
 
 ## 9. AI usage log
@@ -448,6 +448,9 @@ This is an AI-assisted implementation. The log records the observed development 
 | 22 December 2026 | Applicant, with ChatGPT guidance | Installed and ran the Docker stack on Windows, exercised the order lifecycle and tracking via Swagger/PowerShell, and ran the final version's API tests, live integration tests and 300-order simulator. The final local run reported 14 passing tests, 300 deliveries, zero double assignments and zero capacity violations in 104.32 seconds. |
 | 23 December 2026 | ChatGPT | Rechecked the full brief, source archive, and test output; prepared the separate architectural documentation, test-login instructions, submission requirements and this disclosure. |
 | 23 December 2026 | ChatGPT | Prepared the optional low-cost Render deployment supervisor, configurable PostgreSQL/Redis pools and two process-management regression tests; both process tests passed. Hosted health, Swagger documentation and 5-order and 20-order simulations were subsequently verified successfully. |
+| 24 December 2026 | ChatGPT and applicant | Added dashboard, route batching, surge-aware dispatch and tests; applicant ran local and hosted tests. See FRONTEND.md and BONUS.md. |
+| 25 December 2026 | ChatGPT and applicant | Expanded CI to both dispatch modes and generated read-only verification and tests; applicant verified both CI jobs and local/hosted checks. See RELIABILITY.md. |
+| 26 December 2026 | ChatGPT and applicant | Reviewed submission evidence, reconciled stale documentation and recorded a fresh hosted 10/10 check. No runtime application changes. |
 
 Runtime AI in the project is distinct from development assistance: a local supervised intent classifier routes narrow support questions to authenticated read-only tools; optional OpenAI model function routing is disabled unless an API key is provided. The actual answers use recorded status, location and ETA; no model-generated status is trusted. The external model path was protocol-tested using a mock, not a live provider call. Any further AI-assisted changes, deployment debugging, or tests should be recorded here as they occur.
 
@@ -456,13 +459,13 @@ Runtime AI in the project is distinct from development assistance: a local super
 - [ ] Create the public GitHub repository after 21 December 2026, 12:00 AM IST; preserve truthful, real work history across the submission days.
 - [ ] Confirm README.md, ARCHITECTURE.md, .env.example, tests and simulator appear in the repository.
 - [ ] Review staged files and commit history for private secrets. The public mock webhook secret is intentionally specified by the evaluator.
-- [ ] Deploy the test API with EVAL_ENABLED=true and the required mock secret.
-- [ ] Open the public live URL in an incognito browser and check /health and /docs, then rerun remote tests/simulator before submission.
+- [x] Deploy the test API with EVAL_ENABLED=true and the required mock secret.
+- [x] Verify public dashboard in incognito, health/docs and remote simulator. Repeat final verification before submission.
 - [ ] Arrange hosting to remain online through 31 January 2027.
 - [ ] Confirm the organizer permits the disclosed AI assistance, and only make the authorship/understanding declaration if it is accurate.
 - [ ] Submit the public repository link, verified live link, and honest three-line description by 27 December 2026, 11:59 PM IST.
 
-The official evaluator and public hosting remain unverified. Links are locked after submission.
+Public hosting has been accessed and functionally tested by the applicant; the official evaluator has not been run. Render Free does not guarantee uninterrupted availability. Links are locked after submission.
 
 ## Evaluation dashboard - 24 December 2026
 

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Tomato Live is a modular Python/FastAPI backend for the one-city food dispatch problem. The application uses PostgreSQL for authoritative transactional state, Redis for a geographic index, broker and rate limits, a Celery worker and Beat scheduler for asynchronous dispatch, and Server-Sent Events (SSE) for authenticated live tracking. The worker and API share code and data, but run in distinct processes. No frontend is required.
+Tomato Live is a modular Python/FastAPI backend for the one-city food dispatch problem. The application uses PostgreSQL for authoritative transactional state, Redis for a geographic index, broker and rate limits, a Celery worker and Beat scheduler for asynchronous dispatch, and Server-Sent Events (SSE) for authenticated live tracking. The worker and API share code and data, but run in distinct processes. A same-origin responsive evaluation dashboard exercises the authenticated APIs with synthetic data. It is not a production consumer platform.
 
 The design targets correctness first: neither the creation of an offer nor acceptance occurs without atomic checks, and the HTTP status update never performs dispatch selection itself.
 
@@ -209,6 +209,15 @@ JWT claims are validated against database actor state and token version. Role an
 | Fixed-window rate limits | Cross-process Redis counter, inexpensive | Allows bursts at minute boundary; fails open when Redis unavailable |
 | Compose deployment + Caddy | Reproducible API/worker/DB/cache, HTTPS with configured DNS | Host availability, TLS, capacity and external access need live validation |
 
-50,000 orders/day corresponds to approximately 0.58 orders/second averaged over a day; bursts and concurrent tracking matter more than the average. Tests demonstrated 300 synthetic orders and 100 riders under the brief's two-minute limit; they do not prove sustained production throughput. The applicant's laptop completed the simulator in 104.32 seconds (READY-to-accept p95 59.345 seconds); the validation environment completed in 28.43 seconds. Both observed zero double assignments and capacity violations. Public deployment measurements must be collected before final submission.
+50,000 orders/day corresponds to approximately 0.58 orders/second averaged over a day; bursts and concurrent tracking matter more than the average. Tests demonstrated 300 synthetic orders and 100 riders under the brief's two-minute limit; they do not prove sustained production throughput. The applicant's laptop completed the simulator in 104.32 seconds (READY-to-accept p95 59.345 seconds); the validation environment completed in 28.43 seconds. Both observed zero double assignments and capacity violations. Public functional simulations now cover 5 and 20 orders. The 300-order results above are local, not hosted.
 
-Rider capacity supports two simultaneous orders when allowed, but optimized same-route batching and surge-aware assignment are not implemented. Rate limiting is the implemented bonus. See TEST_RESULTS.md for methodology and actual numbers, and README.md for exact API contracts and deployment instructions.
+Optional compatible two-order route batching and surge-aware radius expansion are implemented alongside the Redis rate limiter. See BONUS.md, TEST_RESULTS.md and README.md for configuration, evidence and contracts.
+
+## 8. Evaluation deployment and optional dispatch policies
+
+- **Public demo:** Render Docker runs the API, worker and Beat as distinct supervised child processes. Supabase provides PostgreSQL; Render Key Value provides Redis-compatible cache/broker. Local Compose retains separate services.
+- **Batching:** app/bonus_policy.py and app/bonus_dispatch.py evaluate compatible two-order routes including pending reservations. Capacity, online status, pickup precedence, detour and minimum mileage savings are checked; compatibility is rechecked under the rider lock. app/bonus_api.py exposes authenticated route recommendations. Geometry is straight-line, not road routing; recommendations do not enforce a global stop sequence.
+- **Surge:** normal-radius dispatch first; bounded expansion under nearby demand/free-slot pressure or prolonged wait without normal slots. Neither surge pricing nor forecasting.
+- **Flags:** BONUS_BATCHING_ENABLED and BONUS_SURGE_ENABLED default false and were enabled on the hosted demo. Base concurrency regression tests passed in both modes. No database schema change.
+- **Dashboard:** app/web/ presents synthetic customer, restaurant and rider workflow and SSE, with mock payments only.
+- **Reliability:** scripts/verify_deployment.py checks public HTTP contracts without creating orders. CI tests both dispatch modes. Observed 58–73 second cold starts are an availability limitation; passing smoke checks do not guarantee worker health or continuous availability through 31 January 2027.
