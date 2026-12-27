@@ -1,5 +1,7 @@
 # Final evaluator hardening — 26 December 2026
 
+> **Historical candidate report:** See [FINAL_VALIDATION.md](FINAL_VALIDATION.md) for the later tested, merged and hosted revisions and their results. Candidate-era pending statements below are historical.
+
 The exact assignment requires nearest available rider, 30-second offer expiry,
 strict capacity and exclusivity, grounded support, signed payments with replay
 rejection, and the evaluator's 100-rider/300-order two-minute workload.

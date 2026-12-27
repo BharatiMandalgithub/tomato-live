@@ -1,5 +1,7 @@
 # Tomato Live — exact brief compliance review (v2.1.0)
 
+> **Current evidence and scope:** [FINAL_VALIDATION.md](FINAL_VALIDATION.md) is the latest validation record (27 December 2026). Treat older status statements as historical; hosted full-load throughput and continued free-tier availability remain unverified. The official evaluator has not run.
+
 This is a self-audit, not an official evaluator result or a claim of awarded points.
 
 | Area | Evidence in this project |

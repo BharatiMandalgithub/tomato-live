@@ -1,5 +1,7 @@
 # Final validation — Tomato Live v2.1.0 — 22 December 2026
 
+> **Current results:** [FINAL_VALIDATION.md](FINAL_VALIDATION.md) consolidates the final 27 December validation, including the passing local restricted-pool benchmark, hosted functional checks, and incomplete hosted stress benchmark. Earlier figures below are historical results, not the final hosted workload.
+
 Final source was tested using actual PostgreSQL 16.2, Redis 6.2.14, Python 3.12, FastAPI/Uvicorn and Celery 5.7.0 (four concurrent worker processes with Beat). A fresh PostgreSQL database and Redis instance were used. No Docker daemon or public host was available for this test. 
 
 ## Automated tests

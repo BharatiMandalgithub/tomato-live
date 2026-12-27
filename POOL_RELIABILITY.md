@@ -1,5 +1,7 @@
 # Database admission under hosted load
 
+> **Post-deployment outcome:** [FINAL_VALIDATION.md](FINAL_VALIDATION.md) records revision 3304ad9's actual local and hosted tests, interrupted hosted load run, scoped database cleanup, and CPU-constrained comparisons. The full hosted target was not met.
+
 ## Evidence (26 December 2026)
 
 Commit `1a60b40` completed 300 orders with 100 riders locally in 51.46 s,

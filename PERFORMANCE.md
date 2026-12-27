@@ -1,5 +1,7 @@
 # Render Free performance candidate — 26 December 2026
 
+> **Historical performance investigation:** [FINAL_VALIDATION.md](FINAL_VALIDATION.md) records the later admission-control revision, hosted failures, and controlled resource-profile evidence. No full hosted 120-second pass is claimed.
+
 ## Observed evidence before this change
 
 Commit 26de02a passed GitHub Actions in both bonus modes and the hosted

@@ -1,5 +1,7 @@
 # Tomato Live — PostgreSQL / Redis / Celery backend (submission revision 2.1)
 
+> **Final validation (27 December 2026):** See [FINAL_VALIDATION.md](FINAL_VALIDATION.md) for the validated deployment revision, actual local and hosted results, current submission links, AI-assistance disclosure, and unresolved limitations. The local 300-order/100-rider workload passed in 101.02 seconds at an eight-connection API pool; the hosted functional suite passed, but the full hosted 120-second workload remained incomplete.
+
 Order dispatch and live tracking API for a city-scale food-delivery system. This revision preserves the tested endpoints and payment flow of the original project, corrects dispatch races and stranded orders, adds actual live concurrency tests, and provides a complete 200-order simulator (300-order evaluation mode).
 
 **Swagger:** `/docs` · **Health:** `/health` · **OpenAPI:** `/openapi.json`
